@@ -4979,6 +4979,9 @@ function openAutocomplete(field) {
   const ctx = autocomplete[field];
   const inputEl = els[field];
   if (!ctx.listEl) return;
+  // A lookup that finishes after the user has left the field must not pop
+  // the menu over other controls; focus reopens it from ctx.items.
+  if (inputEl && document.activeElement !== inputEl) return;
   ctx.listEl.hidden = false;
   if (inputEl) inputEl.setAttribute("aria-expanded", "true");
 }
@@ -5131,8 +5134,7 @@ async function fetchSpeciesAutocomplete(query) {
   const controller = new AbortController();
   ctx.controller = controller;
   listEl.innerHTML = '<li class="is-loading">Searching…</li>';
-  listEl.hidden = false;
-  els.speciesQuery.setAttribute("aria-expanded", "true");
+  openSpeciesAutocomplete();
   try {
     const matches = await apiJson(
       `/api/ebird/taxonomy/search?q=${encodeURIComponent(query)}`,
@@ -5149,7 +5151,7 @@ async function fetchSpeciesAutocomplete(query) {
     ctx.items = [];
     ctx.activeIndex = -1;
     listEl.innerHTML = '<li class="is-empty">No matches.</li>';
-    listEl.hidden = false;
+    openSpeciesAutocomplete();
   } finally {
     if (ctx.controller === controller) ctx.controller = null;
   }
@@ -5161,7 +5163,7 @@ function renderSpeciesItems() {
   listEl.innerHTML = "";
   if (!ctx.items.length) {
     listEl.innerHTML = '<li class="is-empty">No matches.</li>';
-    listEl.hidden = false;
+    openSpeciesAutocomplete();
     return;
   }
   ctx.items.forEach((item, index) => {
@@ -5181,7 +5183,13 @@ function renderSpeciesItems() {
     listEl.appendChild(li);
   });
   if (window.lucide) window.lucide.createIcons();
-  listEl.hidden = false;
+  openSpeciesAutocomplete();
+}
+
+function openSpeciesAutocomplete() {
+  // Same rule as openAutocomplete: a late lookup stays closed after blur.
+  if (document.activeElement !== els.speciesQuery) return;
+  els.speciesSuggestions.hidden = false;
   els.speciesQuery.setAttribute("aria-expanded", "true");
 }
 
