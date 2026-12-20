@@ -145,3 +145,56 @@ test("SIGTERM drains active requests within Docker grace and exits cleanly", asy
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
 });
+
+test("finder validates dates, coordinates and checklist queries before upstream calls", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  for (const path of [
+    "/api/tides?destination=20,120&date=2026-12-20",
+    "/api/tides?destination=20,45&date=2026-02-29",
+    `/api/ebird/checklist-sample?locId=bad&speciesCode=snoplo5&back=5&today=${today}`,
+    `/api/ebird/checklist-sample?locId=L1&speciesCode=snoplo5&back=40&today=${today}`
+  ]) {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { "x-ebird-api-token": "test" } });
+    assert.equal(response.status, 400, path);
+  }
+});
+
+test("finder uses the origin time zone, limits checklist data, and keeps eBird tokens off NOAA requests", async (t) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const request = global.fetch;
+  const calls = [];
+  t.mock.method(global, "fetch", async (url, options) => {
+    const { hostname, pathname } = new URL(url);
+    calls.push({ hostname, pathname, key: options.headers["x-ebirdapitoken"] });
+    if (pathname.includes("/taxonomy/")) return Response.json([{ speciesCode: "snoplo5", comName: "Snowy Plover" }]);
+    if (pathname.includes("/geo/recent/")) return Response.json([]);
+    if (pathname.endsWith("/lists/L123")) return Response.json([
+      { locId: "L123", isoObsDate: today, subId: "S456", userDisplayName: "Omitted" }
+    ]);
+    if (pathname.endsWith("/view/S456")) return Response.json({
+      locId: "L123", subId: "S456", allObsReported: true, subComments: "Omitted",
+      obs: [{ speciesCode: "snoplo5", howManyStr: "45" }]
+    });
+    if (pathname.endsWith("/stations.json")) return Response.json({ stations: [
+      { lat: 32.76, lng: -117.24, id: "TWC0413", name: "Quivira Basin" }
+    ] });
+    if (pathname.endsWith("/datagetter")) return Response.json({ predictions: [{ t: today + " 13:00", type: "H" }] });
+    throw new Error("Unexpected request");
+  });
+  async function get(path) {
+    const response = await request(`http://127.0.0.1:${port}/api/${path}`, { headers: { "x-ebird-api-token": "test" } });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const search = await get("ebird/species?lat=32.72&lng=-117.16&name=Snowy+Plover&plan=1");
+  assert.equal(search.timeZone, "America/Los_Angeles");
+  const samplePath = `ebird/checklist-sample?locId=L123&speciesCode=snoplo5&back=7&today=${today}`;
+  const [a, b] = await Promise.all([get(samplePath), get(samplePath)]);
+  assert.deepEqual(a, { visits: [{ date: today, found: true, count: 45 }], partial: false });
+  assert.deepEqual(a, b);
+  assert.equal(calls.filter((x) => x.pathname.endsWith("/view/S456")).length, 1);
+  const tides = await get(`tides?destination=-117.24,32.76&date=${today}`);
+  assert.equal(tides.station.name, "Quivira Basin");
+  assert.equal(tides.events.length, 1);
+  for (const call of calls) assert.equal(call.key, call.hostname === "api.ebird.org" ? "test" : undefined);
+});

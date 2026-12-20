@@ -3,6 +3,8 @@ const crypto = require("crypto");
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
+const timeZoneAt = require("@photostructure/tz-lookup");
+const { validDate, checklistSample, tidePredictions } = require("./lib/find-bird");
 const { createTripStore, SLUG_PATTERN } = require("./lib/trip-store");
 
 const PORT = Number(process.env.PORT || 4177);
@@ -191,6 +193,7 @@ function upstreamCacheKey(method, url, headers = {}, payload) {
 
 function upstreamCacheTtl(url) {
   const endpoint = new URL(url);
+  if (endpoint.hostname === "api.tidesandcurrents.noaa.gov") return 24 * 60 * 60 * 1000;
   if (endpoint.hostname === "api.ebird.org") return EBIRD_CACHE_TTL_MS;
   if (
     endpoint.hostname === "nominatim.openstreetmap.org"
@@ -1250,6 +1253,38 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, data);
     }
 
+    if (url.pathname === "/api/ebird/checklist-sample") {
+      const token = req.headers["x-ebird-api-token"] || process.env.EBIRD_API_KEY;
+      if (!token) return sendError(res, 401, "An eBird API token is required");
+      const locId = url.searchParams.get("locId") || "";
+      const speciesCode = url.searchParams.get("speciesCode") || "";
+      const today = url.searchParams.get("today") || "";
+      const back = Number(url.searchParams.get("back"));
+      if (!/^L\d+$/.test(locId) || !/^[a-z0-9]+$/i.test(speciesCode)
+          || !validDate(today) || Math.abs(Date.parse(today) - Date.now()) > 2 * 86400000
+          || !Number.isInteger(back) || back < 1 || back > 30) {
+        return sendError(res, 400, "Expected a location, species code, local date and recent window");
+      }
+      const get = (endpoint) => fetchJson(endpoint, { "x-ebirdapitoken": String(token) }, { timeoutMs: 3500 });
+      try {
+        return sendJson(res, 200, await checklistSample({ locId, speciesCode, today, back, get }));
+      } catch {
+        return sendError(res, 502, "Checklist sample unavailable");
+      }
+    }
+
+    if (url.pathname === "/api/tides") {
+      const point = parseCoordPair(url.searchParams.get("destination"), "destination");
+      const date = url.searchParams.get("date") || "";
+      if (!validDate(date)) return sendError(res, 400, "Expected a date in YYYY-MM-DD format");
+      const get = (endpoint) => fetchJson(endpoint, {}, { timeoutMs: 4500 });
+      try {
+        return sendJson(res, 200, await tidePredictions({ point, date, get, distanceKm: coordinateDistanceKm }));
+      } catch {
+        return sendError(res, 502, "Tide predictions unavailable");
+      }
+    }
+
     if (url.pathname === "/api/ebird/seasonality") {
       const token = req.headers["x-ebird-api-token"] || process.env.EBIRD_API_KEY;
       if (!token) return sendError(res, 401, "An eBird API token is required");
@@ -1330,6 +1365,7 @@ async function handleApi(req, res, url) {
       const observations = await fetchJson(endpoint.toString(), { "x-ebirdapitoken": String(token) });
       return sendJson(res, 200, {
         speciesCode,
+        ...(url.searchParams.get("plan") === "1" ? { timeZone: timeZoneAt(lat, lng) } : {}),
         species: resolved
           ? { speciesCode: resolved.code, comName: resolved.comName, sciName: resolved.sciName }
           : null,
