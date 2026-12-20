@@ -102,6 +102,10 @@ const els = {
   destinationField: document.querySelector("#destinationField"),
   origin: document.querySelector("#origin"),
   destination: document.querySelector("#destination"),
+  visitFields: document.querySelector("#visitFields"),
+  visitDate: document.querySelector("#visitDate"),
+  leaveAfter: document.querySelector("#leaveAfter"),
+  backBy: document.querySelector("#backBy"),
   speciesField: document.querySelector("#speciesField"),
   speciesQuery: document.querySelector("#speciesQuery"),
   speciesSuggestions: document.querySelector("#speciesSuggestions"),
@@ -245,8 +249,25 @@ const ACCOUNT_OWNED_FIELDS = new Set(["targets"]);
 // Trip locations, departure times and species queries stay in the local cache.
 const ACCOUNT_PREF_FIELDS = ["maxDetour", "radiusKm", "recentDays", "maxStops", "mapProvider"];
 
+const VISIT_FIELDS = ["visitDate", "leaveAfter", "backBy"];
+
+function visitSettings() {
+  if (state.mode !== "find") return {};
+  return Object.fromEntries(VISIT_FIELDS.map((field) => [field, els[field].value]));
+}
+
+function defaultVisitDate() {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return localDateStamp(tomorrow);
+}
+
+function usesSpecies(mode) {
+  return mode === "species" || mode === "find";
+}
+
 function normalizeMode(mode) {
-  return mode === "area" || mode === "species" ? mode : "route";
+  return mode === "area" || usesSpecies(mode) ? mode : "route";
 }
 const SAVED_TRIPS_KEY = "birdtripSavedTrips";
 const CONFIG_WAIT_TIMEOUT_MS = 6000;
@@ -475,6 +496,7 @@ function readSharedSearchFromUrl() {
     origin: search.get("origin"),
     destination: search.get("destination"),
     species: search.get("species"),
+    ...Object.fromEntries(VISIT_FIELDS.map((field) => [field, search.get(field)])),
     mapProvider: search.get("mapProvider"),
     maxDetour: search.get("maxDetour"),
     recentDays: search.get("recentDays"),
@@ -506,6 +528,9 @@ function sanitizeSharedSearch(raw, options = {}) {
     origin: cleanSharedText(raw.origin, 160),
     destination: cleanSharedText(raw.destination, 160),
     species: cleanSharedText(raw.species, 80),
+    visitDate: /^\d{4}-\d{2}-\d{2}$/.test(raw.visitDate) ? raw.visitDate : "",
+    leaveAfter: cleanTimeString(raw.leaveAfter),
+    backBy: cleanTimeString(raw.backBy),
     mapProvider: raw.mapProvider === "google" ? "google" : "osm",
     maxDetour: cleanSharedNumber(raw.maxDetour, 0, 240),
     recentDays: cleanSharedNumber(raw.recentDays, 1, 30),
@@ -575,7 +600,11 @@ function applySharedSearch(shared) {
   } else if (shared.destination) {
     els.destination.value = shared.destination;
   }
-  if (shared.mode === "species" && shared.species) {
+  if (shared.mode === "find") {
+    for (const field of VISIT_FIELDS) els[field].value = shared[field];
+  }
+  const sharedSpecies = shared.mode === "find" || (shared.mode === "species" && shared.species);
+  if (sharedSpecies) {
     els.speciesQuery.value = shared.species;
     state.species = null;
   }
@@ -584,15 +613,17 @@ function applySharedSearch(shared) {
   if (shared.recentDays) els.recentDays.value = shared.recentDays;
   if (shared.radiusKm) els.radiusKm.value = shared.radiusKm;
   if (shared.maxStops) els.maxStops.value = shared.maxStops;
-  // Applied unconditionally: a shared link that omits the optional departure
-  // time should clear any restored preference so the recipient sees the trip
-  // the sender shared, not arrival warnings from their own previous state.
-  els.departTime.value = shared.departTime || "";
   // Shared links explicitly clear absent targets and must retain that clear
   // through account hydration as well as excluding it from profile writes.
-  els.targets.value = shared.targets || "";
-  sharedFieldLocks.add("origin").add("destination").add("mapProvider").add("departTime").add("targets").add("searchMode");
-  if (shared.mode === "species" && shared.species) sharedFieldLocks.add("speciesQuery");
+  // The finder hides route targets and departure time. Keep the user's own
+  // values so submitting a shared outing cannot erase unrelated preferences.
+  if (shared.mode !== "find") {
+    els.departTime.value = shared.departTime || "";
+    els.targets.value = shared.targets || "";
+    sharedFieldLocks.add("departTime").add("targets");
+  }
+  sharedFieldLocks.add("origin").add("destination").add("mapProvider").add("searchMode");
+  if (sharedSpecies) sharedFieldLocks.add("speciesQuery");
   for (const field of ["maxDetour", "recentDays", "radiusKm", "maxStops"]) {
     if (shared[field]) sharedFieldLocks.add(field);
   }
@@ -2043,7 +2074,8 @@ function setSearchMode(mode, options = {}) {
     || Boolean(sharedTripSlugFromLocation());
   state.mode = normalizeMode(mode);
   const isArea = state.mode === "area";
-  const isSpecies = state.mode === "species";
+  const isFinder = state.mode === "find";
+  const isSpecies = usesSpecies(state.mode);
   const isAreaLike = isArea || isSpecies;
   els.form.dataset.mode = state.mode;
 
@@ -2053,29 +2085,41 @@ function setSearchMode(mode, options = {}) {
     button.setAttribute("aria-pressed", String(isActive));
   });
 
-  els.locationGroupTitle.textContent = isSpecies ? "Species" : isArea ? "Area" : "Route";
-  els.originLabelText.textContent = isAreaLike ? "Location" : "Origin";
+  document.body.classList.toggle("finding-bird", isFinder);
+  if (previousMode !== state.mode) state.mapAdapter?.resize?.();
+  els.visitFields.hidden = !isFinder;
+  for (const field of VISIT_FIELDS) els[field].required = isFinder;
+  if (isFinder && !els.visitDate.value) els.visitDate.value = defaultVisitDate();
+  els.speciesQuery.required = isFinder;
+  els.speciesHint.textContent = isFinder
+    ? "Compare places to see one bird during your outing."
+    : "Pick a species to map every recent sighting in the area.";
+  els.locationGroupTitle.textContent = isFinder ? "Find this bird" : isSpecies ? "Species" : isArea ? "Area" : "Route";
+  els.originLabelText.textContent = isFinder ? "Starting point" : isAreaLike ? "Location" : "Origin";
   els.origin.placeholder = isAreaLike ? "City, park, hotel, or address" : "";
   els.speciesField.hidden = !isSpecies;
   els.destinationField.hidden = isAreaLike;
   els.destination.required = !isAreaLike;
   els.maxDetourField.hidden = state.mode !== "route";
-  els.balanceField.hidden = state.mode === "species";
+  els.balanceField.hidden = isSpecies;
   syncBalanceControls();
   els.maxDetour.disabled = isAreaLike;
+  els.maxStops.disabled = isFinder;
   els.departTimeField.hidden = state.mode !== "route";
   els.departTime.disabled = isAreaLike;
   els.radiusKmLabel.textContent = isSpecies ? "Search radius" : isArea ? "Area radius" : "Corridor radius";
-  els.submitLabel.textContent = isSpecies ? "Map Sightings" : isArea ? "Search Area" : "Find Stops";
+  els.submitLabel.textContent = isFinder ? "Find this bird" : isSpecies ? "Map Sightings" : isArea ? "Search Area" : "Find Stops";
   els.routeDistanceLabel.textContent = isSpecies ? "Search Radius" : isArea ? "Area Radius" : "Route Miles";
   els.maxAddedLabel.textContent = isSpecies ? "Species Mode" : isArea ? "Area Mode" : "Added Time Budget";
   els.mapAreaLegend.textContent = isAreaLike ? "Search area" : "Route corridor";
-  els.sampleButton.title = isSpecies ? "Use sample species search" : isArea ? "Use sample area" : "Use sample route";
-  els.resultsTitle.textContent = isSpecies ? "Recent Sightings" : "Ranked Stops";
+  els.sampleButton.title = isFinder ? "Try Snowy Plover in San Diego tomorrow" : isSpecies ? "Use sample species search" : isArea ? "Use sample area" : "Use sample route";
+  els.resultsTitle.textContent = isFinder ? "Where to look" : isSpecies ? "Recent Sightings" : "Ranked Stops";
   els.comparisonPanel.hidden = state.comparisonIds.length === 0;
   updateMapLegend();
   if (els.progressTitle.textContent === "Ready") {
-    if (isSpecies) {
+    if (isFinder) {
+      els.progressMessage.textContent = "Choose a species and a time window for a round trip.";
+    } else if (isSpecies) {
       els.progressMessage.textContent = "Pick a species and a location, then map every recent sighting.";
     } else if (isArea) {
       els.progressMessage.textContent = "Enter a city, park, or lodging location and run a search.";
@@ -2083,8 +2127,16 @@ function setSearchMode(mode, options = {}) {
   }
 
   clearFieldErrors();
-  if (persist && previousMode !== state.mode && (state.route || state.areaCenter || state.results.length || state.sightings.length)) {
+  if (persist && previousMode !== state.mode
+      && (state.params || state.route || state.areaCenter || state.results.length || state.sightings.length)) {
     clearResults();
+  }
+  if (isFinder && !state.params) {
+    els.resultContext.textContent = "Compare recent reports, travel times and viewing conditions.";
+    renderEmptyResults("binoculars", "Choose a species and a time window to plan your outing.");
+  } else if (previousMode === "find" && !state.params) {
+    els.resultContext.textContent = "Run a search to see results.";
+    renderEmptyResults("binoculars", "Results will appear here after the first search.");
   }
   updateInputSummaries();
   renderInsights();
@@ -2300,12 +2352,13 @@ function readTripSettings() {
         ? state.params.targetsText
         : Array.isArray(state.params.targets) ? state.params.targets.join("\n") : els.targets.value,
       speciesQuery: typeof state.params.speciesQuery === "string" ? state.params.speciesQuery : els.speciesQuery.value,
+      ...(state.params.mode === "find" ? Object.fromEntries(VISIT_FIELDS.map((field) => [field, state.params[field]])) : {}),
       searchMode: typeof state.params.mode === "string" ? state.params.mode : state.mode,
       balance: String(state.balance)
     };
   }
 
-  const settings = {};
+  const settings = visitSettings();
   for (const field of PREF_FIELDS) settings[field] = els[field].value;
   settings.searchMode = state.mode;
   settings.mapProvider = state.provider;
@@ -2314,7 +2367,7 @@ function readTripSettings() {
 }
 
 function applyTripSettings(settings) {
-  for (const field of PREF_FIELDS) {
+  for (const field of [...PREF_FIELDS, ...VISIT_FIELDS]) {
     if (typeof settings[field] === "string" && els[field]) els[field].value = settings[field];
   }
   // Trips saved before departTime existed carry no stored value; clear the
@@ -2463,7 +2516,7 @@ function restoreTripState(trip) {
     els.routeDistance.textContent = "-";
   }
 
-  if (state.params?.mode === "species") {
+  if (state.params?.mode === "species" || (state.params?.mode === "find" && state.params.findSummary)) {
     if (els.speciesQuery) els.speciesQuery.value = state.species?.comName || state.params.speciesQuery || els.speciesQuery.value;
     renderSightings(state.species, state.areaCenter, state.params);
   } else if (state.results.length) {
@@ -2845,6 +2898,20 @@ function loadGoogleMapsScript(key) {
 function useSampleRoute() {
   // Explicitly replacing the inputs with the sample supersedes a shared trip.
   unlockAllSharedFields();
+  if (state.mode === "find") {
+    els.origin.value = "San Diego, CA";
+    els.speciesQuery.value = "Snowy Plover";
+    els.visitDate.value = defaultVisitDate();
+    els.leaveAfter.value = "06:00";
+    els.backBy.value = "09:00";
+    state.species = null;
+    els.recentDays.value = "7";
+    els.radiusKm.value = "25";
+    resetAutocomplete("origin");
+    updateInputSummaries();
+    refreshSharedUrlIfPresent();
+    return;
+  }
   if (state.mode === "species") {
     els.origin.value = "Papago Park, Phoenix, AZ";
     els.speciesQuery.value = "Rosy-faced Lovebird";
@@ -2925,7 +2992,7 @@ function clearResults() {
   els.orderToggle.hidden = true;
   els.resultsList.className = "results-list empty";
   els.resultsList.innerHTML = '<div class="empty-state"><i data-lucide="binoculars"></i><p>Results will appear here after the first search.</p></div>';
-  els.resultContext.textContent = state.mode === "species"
+  els.resultContext.textContent = state.mode === "find" ? "Choose a bird and an outing window." : state.mode === "species"
     ? "No species mapped yet."
     : state.mode === "area" ? "No area searched yet." : "No route searched yet.";
   els.routeDistance.textContent = "-";
@@ -2939,7 +3006,7 @@ function clearResults() {
   renderComparison();
   renderItineraryBuilder();
   els.detailsPanel.hidden = true;
-  setStatus("Ready", state.mode === "species"
+  setStatus("Ready", state.mode === "find" ? "Choose a species and a time window for a round trip." : state.mode === "species"
     ? "Pick a species and a location, then map every recent sighting."
     : state.mode === "area"
       ? "Enter a city, park, or lodging location and run a search."
@@ -2971,7 +3038,7 @@ async function runSearch(options = {}) {
     const params = readParams();
     clearSearchArtifacts();
     state.params = params;
-    if (params.mode === "species") {
+    if (usesSpecies(params.mode)) {
       await runSpeciesSearch(params);
     } else if (params.mode === "area") {
       await runAreaSearch(params);
@@ -2984,7 +3051,8 @@ async function runSearch(options = {}) {
   } catch (error) {
     setStatus("Search failed", error.message || "Something went wrong.");
     els.resultContext.textContent = "No results for this search.";
-    console.error(error);
+    if (state.mode === "find") renderEmptyResults("triangle-alert", error.message || "Search failed.");
+    else console.error(error);
   } finally {
     // Early exits ("No candidates", "No stops within budget") and failures
     // only update the status line; replace the loading placeholder so the
@@ -2995,6 +3063,9 @@ async function runSearch(options = {}) {
     }
     state.searchInFlight = false;
     setBusy(false);
+    if (state.mode === "find" && (window.innerWidth <= 980 || els.resultsTitle.getBoundingClientRect().top < 90)) {
+      els.resultsTitle.scrollIntoView({ block: "start" });
+    }
   }
 }
 
@@ -3269,6 +3340,9 @@ async function runSpeciesSearch(params) {
     return;
   }
   clearSpeciesError();
+  if (params.mode === "find" && (!params.visitDate || !params.leaveAfter || !params.backBy || params.leaveAfter >= params.backBy)) {
+    throw new Error("Choose a date and a return time after departure on the same day.");
+  }
 
   setStatus("Geocoding", "Resolving search location.");
   const center = await geocodeField("origin", params.origin, params.mapProvider);
@@ -3301,6 +3375,7 @@ async function runSpeciesSearch(params) {
   url.searchParams.set("dist", String(params.radiusKm));
   url.searchParams.set("back", String(params.recentDays));
   url.searchParams.set("maxResults", "1000");
+  if (params.mode === "find") url.searchParams.set("plan", "1");
   if (params.species?.speciesCode) {
     url.searchParams.set("speciesCode", params.species.speciesCode);
   } else {
@@ -3342,6 +3417,10 @@ async function runSpeciesSearch(params) {
   }
 
   const observations = Array.isArray(payload.observations) ? payload.observations : [];
+  if (params.mode === "find") {
+    await findBird(params, center, payload, resolvedSpecies, observations);
+    return;
+  }
   state.sightings = observations;
   state.sightingLocations = groupSightings(observations);
   state.selectedSightingId = null;
@@ -3357,6 +3436,37 @@ async function runSpeciesSearch(params) {
   );
 }
 
+async function findBird(params, center, payload, species, observations) {
+  params.timeZone = payload.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const name = species?.comName || observations[0]?.comName || params.speciesQuery;
+  const speciesCode = payload.speciesCode || species?.speciesCode || observations[0]?.speciesCode;
+  const status = "Checking drives, viewing times and recent checklists…";
+  setStatus("Planning your outing", status);
+  els.resultContext.textContent = status;
+  renderEmptyResults("loader", status);
+  const { stops, ...summary } = await window.BirdtripFinder.plan({
+    locations: groupSightings(observations.filter((obs) => obs.obsValid !== false)),
+    center, species: name, params,
+    drive: async (from, to) => {
+      const leg = await apiJson(routeUrl("/api/route", from, to, null, params.mapProvider));
+      return Number.isFinite(leg.durationSeconds) ? Math.ceil(leg.durationSeconds / 60) : null;
+    },
+    sample: (loc, today) => apiJson("/api/ebird/checklist-sample?" + new URLSearchParams({
+      locId: loc.locId, speciesCode, back: params.recentDays, today
+    }), { token: params.token, background: true }),
+    tides: (loc) => apiJson("/api/tides?" + new URLSearchParams({
+      destination: `${loc.lng},${loc.lat}`, date: params.visitDate
+    }))
+  });
+  params.findSummary = summary;
+  state.sightingLocations = stops;
+  state.selectedSightingId = null;
+  if (observations.length >= 1000) addWarning("The species feed reached its limit. Narrow the radius for better coverage.");
+  renderSightings(species, center, params);
+  renderWarnings();
+  setStatus("Outing checked", els.resultContext.textContent);
+}
+
 function updateMapLegend() {
   if (!els.mapGlass) return;
   els.mapGlass.innerHTML = `
@@ -3366,7 +3476,7 @@ function updateMapLegend() {
     <span><b class="legend-dot hotspot"></b> Ranked hotspot</span>
     <span><b class="legend-dot pinned"></b> Pinned stop</span>
     <span><b class="legend-dot sighting"></b> Species sighting</span>
-    <span><b class="legend-line route"></b> <span id="mapAreaLegend">${state.mode === "area" || state.mode === "species" ? "Search area" : "Route corridor"}</span></span>
+    <span><b class="legend-line route"></b> <span id="mapAreaLegend">${state.mode === "area" || usesSpecies(state.mode) ? "Search area" : "Route corridor"}</span></span>
   `;
   els.mapAreaLegend = document.querySelector("#mapAreaLegend");
 }
@@ -3410,6 +3520,22 @@ function groupSightings(observations) {
 function renderSightings(species, center, params) {
   const locations = state.sightingLocations;
   const speciesLabel = species?.comName || params.speciesQuery;
+  if (params.mode === "find") {
+    const view = finderView();
+    els.resultContext.textContent = view.summary;
+    els.resultsList.className = "results-list finder-results";
+    els.resultsList.innerHTML = view.html;
+    els.resultsList.querySelectorAll(".finder-map").forEach((button, index) => {
+      button.addEventListener("click", () => {
+        selectSighting(locations[index].id);
+        els.mapRegion.scrollIntoView({ block: "center" });
+      });
+    });
+    renderSightingMarkers();
+    updateResultsActions();
+    if (window.lucide) window.lucide.createIcons();
+    return;
+  }
 
   els.candidateCount.textContent = String(locations.length);
   els.notableCount.textContent = "-";
@@ -3469,6 +3595,15 @@ function renderSightings(species, center, params) {
   if (window.lucide) window.lucide.createIcons();
 }
 
+function finderView(report = false) {
+  return window.BirdtripFinderView({
+    params: state.params, stops: state.sightingLocations, selected: state.selectedSightingId,
+    species: state.species?.comName || state.params.speciesQuery,
+    directions: (loc) => directionsUrlForPoints([state.areaCenter, loc], state.params.mapProvider),
+    escape: escapeHtml, report
+  });
+}
+
 function renderSightingMarkers() {
   if (!state.mapAdapter) return;
   state.mapAdapter.setMarkers(state.sightingLocations, state.selectedSightingId, selectSighting);
@@ -3479,14 +3614,16 @@ function selectSighting(id) {
   if (!loc) return;
   state.selectedSightingId = id;
   let selectedCard = null;
-  els.resultsList.querySelectorAll(".sighting-card").forEach((card) => {
+  els.resultsList.querySelectorAll(".sighting-card, .finder-card").forEach((card) => {
     const isSelected = card.dataset.id === id;
     card.classList.toggle("is-selected", isSelected);
     if (isSelected) selectedCard = card;
   });
   renderSightingMarkers();
   if (state.mapAdapter) state.mapAdapter.flyTo(loc, 12);
-  if (selectedCard) selectedCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (selectedCard && (!loc.visit || !selectedCard.contains(document.activeElement))) {
+    selectedCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
 }
 
 function setSpeciesError(message) {
@@ -3507,6 +3644,7 @@ function clearSpeciesError() {
 function readParams() {
   return {
     mode: state.mode,
+    ...visitSettings(),
     origin: els.origin.value.trim(),
     destination: els.destination.value.trim(),
     maxDetour: clamp(Number(els.maxDetour.value || 60), 0, 240),
@@ -3702,7 +3840,7 @@ function refreshSharedUrlIfPresent() {
   const url = new URL(state.searchUrl || current);
   url.searchParams.set("mapProvider", providerFromInput());
   const departTime = cleanTimeString(els.departTime.value);
-  if (departTime) {
+  if (departTime && state.mode !== "find") {
     url.searchParams.set("departTime", departTime);
   } else {
     url.searchParams.delete("departTime");
@@ -3724,6 +3862,7 @@ function buildShareTripData() {
   const data = {
     version: 1,
     mode: state.mode,
+    ...visitSettings(),
     origin: cleanSharedText(els.origin.value, 160),
     mapProvider: providerFromInput(),
     maxDetour: clamp(Number(els.maxDetour.value || 60), 0, 240),
@@ -3733,15 +3872,15 @@ function buildShareTripData() {
     autoRun: true
   };
   if (state.mode === "route") data.destination = cleanSharedText(els.destination.value, 160);
-  if (state.mode === "species" && els.speciesQuery.value.trim()) {
+  if (usesSpecies(state.mode) && els.speciesQuery.value.trim()) {
     data.species = cleanSharedText(els.speciesQuery.value, 80);
   }
   const departTime = cleanTimeString(els.departTime.value);
-  if (departTime) data.departTime = departTime;
+  if (departTime && state.mode !== "find") data.departTime = departTime;
   // Cap at the same length the stored-trip reader accepts, so what a
   // recipient loads is exactly what the creator shared.
   const targets = cleanSharedTargets(els.targets.value, STORED_TARGETS_MAX_LENGTH);
-  if (targets) data.targets = targets;
+  if (targets && state.mode !== "find") data.targets = targets;
   if (state.balance !== DEFAULT_BALANCE) data.balance = state.balance;
   const pins = state.pinnedIds.slice(0, 5);
   if (pins.length) data.pins = pins;
@@ -3760,6 +3899,9 @@ function buildShareUrl(options = {}) {
   url.searchParams.set("origin", data.origin);
   if (data.mode === "route") url.searchParams.set("destination", data.destination || "");
   if (data.species) url.searchParams.set("species", data.species);
+  if (data.mode === "find") {
+    for (const field of VISIT_FIELDS) url.searchParams.set(field, data[field]);
+  }
   url.searchParams.set("mapProvider", data.mapProvider);
   url.searchParams.set("maxDetour", String(data.maxDetour));
   url.searchParams.set("recentDays", String(data.recentDays));
@@ -3781,7 +3923,7 @@ function buildShareUrl(options = {}) {
 
 function hasRunnableSearchInputs() {
   if (els.origin.value.trim().length < 2) return false;
-  if (state.mode === "species") return els.speciesQuery.value.trim().length >= 2;
+  if (usesSpecies(state.mode)) return els.speciesQuery.value.trim().length >= 2;
   if (state.mode === "area") return true;
   return els.destination.value.trim().length >= 2;
 }
@@ -4473,7 +4615,11 @@ function setBusy(isBusy) {
   ];
 
   controls.forEach((control) => {
-    if (control === els.maxDetour && state.mode !== "route") {
+    if (control === els.maxStops && state.mode === "find") {
+      control.disabled = true;
+      return;
+    }
+    if ((control === els.maxDetour || control === els.departTime) && state.mode !== "route") {
       control.disabled = true;
       return;
     }
@@ -4748,7 +4894,10 @@ function setupLocationAutocomplete(field) {
 
   inputEl.addEventListener("blur", () => {
     // Defer so a click on a suggestion can register before we hide.
-    setTimeout(() => hideAutocomplete(field), 120);
+    // A quick return to the input has already reopened the menu.
+    setTimeout(() => {
+      if (document.activeElement !== inputEl) hideAutocomplete(field);
+    }, 120);
   });
 
   inputEl.addEventListener("focus", () => {
@@ -4830,6 +4979,9 @@ function openAutocomplete(field) {
   const ctx = autocomplete[field];
   const inputEl = els[field];
   if (!ctx.listEl) return;
+  // A lookup that finishes after the user has left the field must not pop
+  // the menu over other controls; focus reopens it from ctx.items.
+  if (inputEl && document.activeElement !== inputEl) return;
   ctx.listEl.hidden = false;
   if (inputEl) inputEl.setAttribute("aria-expanded", "true");
 }
@@ -4962,7 +5114,9 @@ function setupSpeciesAutocomplete() {
   });
 
   inputEl.addEventListener("blur", () => {
-    setTimeout(() => hideSpeciesAutocomplete(), 120);
+    setTimeout(() => {
+      if (document.activeElement !== inputEl) hideSpeciesAutocomplete();
+    }, 120);
   });
 
   inputEl.addEventListener("focus", () => {
@@ -4980,8 +5134,7 @@ async function fetchSpeciesAutocomplete(query) {
   const controller = new AbortController();
   ctx.controller = controller;
   listEl.innerHTML = '<li class="is-loading">Searching…</li>';
-  listEl.hidden = false;
-  els.speciesQuery.setAttribute("aria-expanded", "true");
+  openSpeciesAutocomplete();
   try {
     const matches = await apiJson(
       `/api/ebird/taxonomy/search?q=${encodeURIComponent(query)}`,
@@ -4998,7 +5151,7 @@ async function fetchSpeciesAutocomplete(query) {
     ctx.items = [];
     ctx.activeIndex = -1;
     listEl.innerHTML = '<li class="is-empty">No matches.</li>';
-    listEl.hidden = false;
+    openSpeciesAutocomplete();
   } finally {
     if (ctx.controller === controller) ctx.controller = null;
   }
@@ -5010,7 +5163,7 @@ function renderSpeciesItems() {
   listEl.innerHTML = "";
   if (!ctx.items.length) {
     listEl.innerHTML = '<li class="is-empty">No matches.</li>';
-    listEl.hidden = false;
+    openSpeciesAutocomplete();
     return;
   }
   ctx.items.forEach((item, index) => {
@@ -5030,7 +5183,13 @@ function renderSpeciesItems() {
     listEl.appendChild(li);
   });
   if (window.lucide) window.lucide.createIcons();
-  listEl.hidden = false;
+  openSpeciesAutocomplete();
+}
+
+function openSpeciesAutocomplete() {
+  // Same rule as openAutocomplete: a late lookup stays closed after blur.
+  if (document.activeElement !== els.speciesQuery) return;
+  els.speciesSuggestions.hidden = false;
   els.speciesQuery.setAttribute("aria-expanded", "true");
 }
 
@@ -6348,7 +6507,7 @@ function syncBalanceControls() {
     }
   }
   if (els.balanceFieldResults) {
-    els.balanceFieldResults.hidden = state.mode === "species" || !state.results.length;
+    els.balanceFieldResults.hidden = usesSpecies(state.mode) || !state.results.length;
   }
 }
 
@@ -7798,6 +7957,7 @@ function renderInsights() {
   const liveTargets = parseTargetsInput();
   const canAttemptSearch = shouldAttemptEbirdSearch();
   const lifeListCount = state.lifeList.displayNames.length || state.lifeList.species.size;
+  if (state.mode === "find") return;
   if (state.mode === "species") {
     const radius = state.params?.radiusKm || els.radiusKm.value || 25;
     const recent = state.params?.recentDays || els.recentDays.value || 14;
@@ -8233,6 +8393,7 @@ function renderReport() {
 
 function buildReportMarkup() {
   const p = state.params;
+  if (p.mode === "find") return finderView(true).html;
   if (p.mode === "species") return buildSpeciesReportMarkup();
   const route = state.route;
   const isArea = p.mode === "area";
@@ -8619,6 +8780,48 @@ a {
   margin: 10px 0;
 }
 
+.report .finder-context,
+.report .finder-times,
+.report .finder-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+}
+
+.report .finder-context,
+.report .finder-notes {
+  color: var(--muted-strong);
+  font-size: 0.9rem;
+}
+
+.report .finder-label {
+  color: #065f46;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.report .first-choice {
+  border-top: 3px solid #10b981;
+}
+
+.report .finder-times {
+  padding: 10px;
+  margin: 10px 0;
+  background: #ecfdf5;
+}
+
+.report .finder-times b {
+  display: block;
+}
+
+.report .finder-card p {
+  margin: 4px 0;
+}
+
+.report .finder-links {
+  margin-top: 10px;
+}
+
 .report .report-stop h3 {
   margin: 0 0 4px;
   font-size: 1rem;
@@ -8688,12 +8891,13 @@ function reportFileName() {
 
 function reportModeNoun() {
   if (state.mode === "area") return "area";
-  if (state.mode === "species") return "species";
+  if (usesSpecies(state.mode)) return "species";
   return "route";
 }
 
 function hasReportableSearch() {
   if (!state.params) return false;
+  if (state.params.mode === "find") return Boolean(state.params.findSummary);
   if (state.params.mode === "area") return Boolean(state.areaCenter);
   if (state.params.mode === "species") return Boolean(state.areaCenter);
   return Boolean(state.route);
@@ -8765,6 +8969,10 @@ class LeafletMapAdapter {
       this.map.removeLayer(this.itineraryLayer);
       this.itineraryLayer = null;
     }
+  }
+
+  resize() {
+    this.map.invalidateSize({ animate: false });
   }
 
   setArea(center, radiusKm) {
@@ -9095,8 +9303,9 @@ function ensureGoogleHtmlMarkerClass() {
 
 function markerHtml(candidate, index, selectedId) {
   if (candidate.__sighting) {
-    const label = candidate.count > 1 ? candidate.count : "";
-    return `<div class="bird-marker marker-sighting ${candidate.id === selectedId ? "marker-selected" : ""}">${label}</div>`;
+    const label = candidate.visit ? index + 1 : candidate.count > 1 ? candidate.count : "";
+    const marker = candidate.visit?.reason ? "marker-unavailable" : "marker-sighting";
+    return `<div class="bird-marker ${marker} ${candidate.id === selectedId ? "marker-selected" : ""}">${label}</div>`;
   }
   const pinnedIndex = state.pinnedIds.indexOf(candidate.id);
   // Unpinned candidates past the visible list (the selected out-of-rank stop)

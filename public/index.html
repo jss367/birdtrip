@@ -88,6 +88,10 @@
             <i data-lucide="bird"></i>
             Species
           </button>
+          <button type="button" id="findModeButton" class="mode-switch-item" data-mode="find" aria-pressed="false">
+            <i data-lucide="binoculars"></i>
+            Find this bird
+          </button>
           <a id="migrationMapLink" class="mode-switch-item" href="./migration.html">
             <i data-lucide="waves"></i>
             Migration
@@ -151,7 +155,20 @@
           </label>
         </section>
 
-        <section class="form-group">
+        <section class="form-group" id="visitFields" hidden>
+          <div class="group-label"><i data-lucide="calendar-clock"></i>Outing</div>
+          <label>
+            <span>Date</span>
+            <input type="date" id="visitDate" name="visitDate">
+          </label>
+          <div class="control-grid">
+            <label><span>Leave after</span><input type="time" id="leaveAfter" name="leaveAfter" value="06:00"></label>
+            <label><span>Back by</span><input type="time" id="backBy" name="backBy" value="10:00"></label>
+          </div>
+          <small class="field-hint">Local time at your starting point. Allow at least 20 minutes to bird plus the drive both ways.</small>
+        </section>
+
+        <section class="form-group" id="targetGroup">
           <div class="group-label">
             <i data-lucide="feather"></i>
             <span>Target Species</span>
@@ -570,6 +587,8 @@
        auth.init() before the SDK ran and permanently disable sign-in. -->
   <script defer src="./ranking.js"></script>
   <script defer src="./timing.js"></script>
+  <script defer src="./finder.js"></script>
+  <script defer src="./finder-view.js"></script>
   <script defer src="./auth.js"></script>
   <script defer src="./navigation-export.js"></script>
   <script defer src="./app.js"></script>

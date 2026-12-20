@@ -67,6 +67,15 @@ The app accepts an API token in the UI and keeps it in tab-scoped session storag
 - **Route** (default): discover known hotspots along the complete driving corridor, fetch per-hotspot current evidence, then rank practical stops within an added-time detour budget.
 - **Area**: rank birding hotspots within a radius of a single location.
 - **Species**: answer "show me all the X sightings in this area." Pick a species (autocomplete backed by the eBird taxonomy) and a location, then map every recent sighting of that species within the radius. Sightings are grouped by location into individual map pins (not score-ranked hotspots); each pin and list row shows the report count, highest count seen, and how recent the latest sighting is.
+- **Find this bird**: plan a same-day round trip around one target species and a time window. The starting point determines the time zone. Dates and times travel with saved trips and shared links.
+
+### How Find this bird chooses a visit
+
+The planner groups the latest valid eBird reports by location and skips personal pins and locations whose names indicate restrictions. It prioritizes fresh sightings, larger counts and nearby stops, reserving one of five places for the nearest eligible location. It requests each driving leg separately. A site needs a route both ways and at least 20 minutes of suitable light to qualify. Each suggested visit lasts up to an hour. The drive estimates omit traffic, parking and walking.
+
+For up to three feasible locations, the server checks the [eBird checklist feed](https://documenter.getpostman.com/view/664302/S1ENwy59?version=latest) and requests at most one checklist from each of four recent dates. It returns only the date, detection and count for complete checklists. Missing responses and incomplete lists contribute no misses. The ranking smooths the observed fraction with one prior hit and one prior miss to temper small samples. It also weighs driving time, viewing time, recency and the latest flock count. The interface shows raw evidence instead of an estimated probability.
+
+Timing rules use species and site names. They favor darkness near dawn or dusk for nocturnal birds, midday for many raptors and early daylight by default. For shorebirds at likely coastal sites, the server uses [NOAA high and low tide predictions](https://api.tidesandcurrents.noaa.gov/api/prod/) from the nearest prediction station within 20 km. At likely tidal flats the planner favors times closer to low tide. Beach results show tide context without assuming a particular roost. A neighboring station may follow a different waterway. Missing tide data leaves daylight planning available.
 
 ## Product Shape
 
