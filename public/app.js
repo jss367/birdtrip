@@ -4766,7 +4766,10 @@ function setupLocationAutocomplete(field) {
 
   inputEl.addEventListener("blur", () => {
     // Defer so a click on a suggestion can register before we hide.
-    setTimeout(() => hideAutocomplete(field), 120);
+    // Skip the hide if focus came back in the meantime.
+    setTimeout(() => {
+      if (document.activeElement !== inputEl) hideAutocomplete(field);
+    }, 120);
   });
 
   inputEl.addEventListener("focus", () => {
@@ -4848,6 +4851,8 @@ function openAutocomplete(field) {
   const ctx = autocomplete[field];
   const inputEl = els[field];
   if (!ctx.listEl) return;
+  // A fetch that finishes after the user left the field must not cover the page.
+  if (inputEl && document.activeElement !== inputEl) return;
   ctx.listEl.hidden = false;
   if (inputEl) inputEl.setAttribute("aria-expanded", "true");
 }
