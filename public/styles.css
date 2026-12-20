@@ -1078,7 +1078,7 @@ select {
   pointer-events: none;
 }
 
-.map-glass span {
+.map-glass > span {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -2768,15 +2768,34 @@ button.stop-chip {
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.94);
   box-shadow: var(--soft-shadow);
+  position: relative;
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-rows: 1fr auto;
+  transition: border 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.sighting-summary {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
   gap: 11px;
   align-items: center;
   padding: 12px 13px;
-  text-align: left;
-  width: 100%;
-  cursor: pointer;
-  transition: border 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+/* Keep the summary clickable without nesting the checklist link in a button. */
+.sighting-card button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.sighting-card .sighting-ebird {
+  position: relative;
+}
+
+.sighting-card .stop-links :focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -3px;
 }
 
 .sighting-card:hover,
@@ -2798,15 +2817,9 @@ button.stop-chip {
   font-size: 0.82rem;
 }
 
-.sighting-card .sighting-copy {
-  min-width: 0;
-}
-
 .sighting-card .sighting-loc {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 750;
   line-height: 1.25;
 }
@@ -2819,22 +2832,23 @@ button.stop-chip {
 }
 
 .sighting-card .sighting-when {
-  text-align: right;
   white-space: nowrap;
-}
-
-.sighting-card .sighting-when b {
-  display: block;
   font-size: 0.86rem;
 }
 
-.sighting-card .sighting-when small {
-  color: var(--muted);
-  font-size: 0.74rem;
+.sighting-popup {
+  display: grid;
+  gap: 5px;
+  color: var(--text);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
 }
 
-.sighting-card .sighting-ebird {
-  color: var(--blue);
+.sighting-popup .sighting-ebird {
+  padding: 6px 0;
+  color: var(--accent-strong);
+  font-weight: 750;
+  text-underline-offset: 3px;
 }
 
 @media (max-width: 980px) {

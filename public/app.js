@@ -3469,12 +3469,14 @@ async function findBird(params, center, payload, species, observations) {
 
 function updateMapLegend() {
   if (!els.mapGlass) return;
-  els.mapGlass.innerHTML = `
+  const stopLegend = state.mode === "species" ? "" : `
     <span><b class="legend-dot target"></b> Target species</span>
     <span><b class="legend-dot lifer"></b> Unseen recent report</span>
     <span><b class="legend-dot notable"></b> Notable birds</span>
     <span><b class="legend-dot hotspot"></b> Ranked hotspot</span>
-    <span><b class="legend-dot pinned"></b> Pinned stop</span>
+    <span><b class="legend-dot pinned"></b> Pinned stop</span>`;
+  els.mapGlass.innerHTML = `
+    ${stopLegend}
     <span><b class="legend-dot sighting"></b> Species sighting</span>
     <span><b class="legend-line route"></b> <span id="mapAreaLegend">${state.mode === "area" || usesSpecies(state.mode) ? "Search area" : "Route corridor"}</span></span>
   `;
@@ -3517,6 +3519,28 @@ function groupSightings(observations) {
   });
 }
 
+function sightingDetails(loc) {
+  // Saved trips also store the observations grouped by location. Use the
+  // record matching the displayed date, even if an older count was higher.
+  const latest = Array.isArray(loc.observations)
+    ? loc.observations.find((obs) => obs && String(obs.obsDt || "") === loc.latest)
+    : null;
+  const count = Number(latest ? latest.howMany : loc.maxCount);
+  const countText = Number.isFinite(count) && count > 0 ? `${count} ${pluralize("bird", count)}` : "";
+  const subId = latest?.subId;
+  return {
+    countText,
+    summary: [countText, loc.latest || "No date"].filter(Boolean).join(" · "),
+    checklistUrl: typeof subId === "string" && /^S\d+$/.test(subId) ? `https://ebird.org/checklist/${subId}` : ""
+  };
+}
+
+function sightingChecklistLink(url, name) {
+  if (!url) return "";
+  return `<a class="sighting-ebird" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
+    aria-label="eBird checklist for ${escapeHtml(name)} (opens in a new tab)">eBird checklist <span aria-hidden="true">↗</span></a>`;
+}
+
 function renderSightings(species, center, params) {
   const locations = state.sightingLocations;
   const speciesLabel = species?.comName || params.speciesQuery;
@@ -3527,8 +3551,7 @@ function renderSightings(species, center, params) {
     els.resultsList.innerHTML = view.html;
     els.resultsList.querySelectorAll(".finder-map").forEach((button, index) => {
       button.addEventListener("click", () => {
-        selectSighting(locations[index].id);
-        els.mapRegion.scrollIntoView({ block: "center" });
+        selectSighting(locations[index].id, { showOnMap: true });
       });
     });
     renderSightingMarkers();
@@ -3562,33 +3585,26 @@ function renderSightings(species, center, params) {
   }
 
   locations.forEach((loc, index) => {
-    const card = document.createElement("div");
+    const card = document.createElement("article");
     card.className = "sighting-card";
     card.dataset.id = loc.id;
-    card.setAttribute("role", "button");
-    card.tabIndex = 0;
     if (loc.id === state.selectedSightingId) card.classList.add("is-selected");
-    const metaText = loc.maxCount ? `Latest observation · ${loc.maxCount} ${pluralize("bird", loc.maxCount)} counted` : "Latest observation";
+    const { summary, checklistUrl } = sightingDetails(loc);
     card.innerHTML = `
-      <span class="sighting-rank">${index + 1}</span>
-      <span class="sighting-copy">
-        <strong class="sighting-loc"></strong>
-        <small class="sighting-meta"></small>
-      </span>
-      <span class="sighting-when">
-        <b></b>
-        <small></small>
-      </span>`;
-    card.querySelector(".sighting-loc").textContent = loc.name;
-    card.querySelector(".sighting-meta").textContent = metaText;
-    card.querySelector(".sighting-when b").textContent = formatFreshness(loc.latest);
-    card.querySelector(".sighting-when small").textContent = loc.latest || "";
-    card.addEventListener("click", () => selectSighting(loc.id));
-    card.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        selectSighting(loc.id);
-      }
+      <div class="sighting-summary">
+        <span class="sighting-rank">${index + 1}</span>
+        <span class="sighting-copy">
+          <strong class="sighting-loc">${escapeHtml(loc.name)}</strong>
+          <small class="sighting-meta">${escapeHtml(summary)}</small>
+        </span>
+        <b class="sighting-when">${escapeHtml(formatFreshness(loc.latest))}</b>
+      </div>
+      <div class="stop-links">
+        <button type="button" aria-label="Show on map (${escapeHtml(loc.name)})"><i data-lucide="map-pin"></i>Show on map</button>
+        ${sightingChecklistLink(checklistUrl, loc.name)}
+      </div>`;
+    card.querySelector("button").addEventListener("click", () => {
+      selectSighting(loc.id, { showOnMap: true });
     });
     els.resultsList.appendChild(card);
   });
@@ -3604,25 +3620,24 @@ function finderView(report = false) {
   });
 }
 
-function renderSightingMarkers() {
+function renderSightingMarkers(popupId) {
   if (!state.mapAdapter) return;
-  state.mapAdapter.setMarkers(state.sightingLocations, state.selectedSightingId, selectSighting);
+  state.mapAdapter.setMarkers(state.sightingLocations, state.selectedSightingId, selectSighting, popupId);
 }
 
-function selectSighting(id) {
+function selectSighting(id, { showOnMap = false } = {}) {
   const loc = state.sightingLocations.find((item) => item.id === id);
   if (!loc) return;
   state.selectedSightingId = id;
-  let selectedCard = null;
   els.resultsList.querySelectorAll(".sighting-card, .finder-card").forEach((card) => {
-    const isSelected = card.dataset.id === id;
-    card.classList.toggle("is-selected", isSelected);
-    if (isSelected) selectedCard = card;
+    card.classList.toggle("is-selected", card.dataset.id === id);
   });
-  renderSightingMarkers();
-  if (state.mapAdapter) state.mapAdapter.flyTo(loc, 12);
-  if (selectedCard && (!loc.visit || !selectedCard.contains(document.activeElement))) {
-    selectedCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  // A pin already opens its popup. Only a request from the list should
+  // move the page or change the user's map zoom.
+  renderSightingMarkers(showOnMap ? id : undefined);
+  if (showOnMap && state.mapAdapter) {
+    state.mapAdapter.flyTo(loc, 12);
+    els.mapRegion.scrollIntoView({ block: "center" });
   }
 }
 
@@ -8531,7 +8546,8 @@ function buildSpeciesReportMarkup() {
           ? `https://ebird.org/hotspot/${encodeURIComponent(loc.locId)}`
           : `https://ebird.org/map?lat=${loc.lat}&lng=${loc.lng}`;
         const mapsUrl = directionsUrlForPoints([center, loc].filter(Boolean), provider);
-        const howManyText = loc.maxCount ? `${loc.maxCount} ${pluralize("bird", loc.maxCount)} counted · ` : "";
+        const { countText, checklistUrl } = sightingDetails(loc);
+        const howManyText = countText ? `${countText} counted · ` : "";
         return `
           <div class="report-stop">
             <h3>${index + 1}. ${escapeHtml(loc.name)}</h3>
@@ -8539,6 +8555,7 @@ function buildSpeciesReportMarkup() {
             <dl class="report-stop-route">
               ${param("Coordinates", `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`)}
               ${mapsUrl ? param("Directions", `<a href="${escapeHtml(mapsUrl)}">${escapeHtml(mapsUrl)}</a>`, { raw: true }) : ""}
+              ${checklistUrl ? param("eBird checklist", `<a href="${checklistUrl}">${checklistUrl}</a>`, { raw: true }) : ""}
               ${param("eBird", `<a href="${escapeHtml(ebirdUrl)}">${escapeHtml(ebirdUrl)}</a>`, { raw: true })}
             </dl>
           </div>`;
@@ -9001,7 +9018,7 @@ class LeafletMapAdapter {
     this.map.fitBounds(circle.getBounds(), { padding: [34, 34] });
   }
 
-  setMarkers(results, selectedId, onSelect) {
+  setMarkers(results, selectedId, onSelect, popupId = this.pendingPopupId) {
     this.markerLayer.clearLayers();
     results.forEach((candidate, index) => {
       const marker = L.marker([candidate.lat, candidate.lng], {
@@ -9024,7 +9041,7 @@ class LeafletMapAdapter {
         }
       });
       marker.addTo(this.markerLayer);
-      if (this.pendingPopupId !== null && candidate.id === this.pendingPopupId) marker.openPopup();
+      if (popupId !== null && candidate.id === popupId) marker.openPopup();
     });
   }
 
@@ -9183,7 +9200,13 @@ class GoogleMapAdapter {
     this.map.fitBounds(this.areaCircle.getBounds(), 34);
   }
 
-  setMarkers(results, selectedId, onSelect) {
+  openPopup(candidate) {
+    this.infoWindow.setContent(markerPopup(candidate));
+    this.infoWindow.setPosition({ lat: candidate.lat, lng: candidate.lng });
+    this.infoWindow.open({ map: this.map });
+  }
+
+  setMarkers(results, selectedId, onSelect, popupId = null) {
     this.markers.forEach((marker) => marker.setMap(null));
     const HtmlMarker = ensureGoogleHtmlMarkerClass();
     this.markers = results.map((candidate, index) => {
@@ -9191,13 +9214,12 @@ class GoogleMapAdapter {
         position: { lat: candidate.lat, lng: candidate.lng },
         html: markerHtml(candidate, index, selectedId),
         onClick: () => {
-          this.infoWindow.setContent(markerPopup(candidate));
-          this.infoWindow.setPosition({ lat: candidate.lat, lng: candidate.lng });
-          this.infoWindow.open({ map: this.map });
+          this.openPopup(candidate);
           onSelect(candidate.id);
         }
       });
       marker.setMap(this.map);
+      if (popupId !== null && candidate.id === popupId) this.openPopup(candidate);
       return marker;
     });
   }
@@ -9316,9 +9338,12 @@ function markerHtml(candidate, index, selectedId) {
 
 function markerPopup(candidate) {
   if (candidate.__sighting) {
-    const when = candidate.latest ? formatFreshness(candidate.latest) : "recently";
-    const howMany = candidate.maxCount ? `; ${candidate.maxCount} ${pluralize("bird", candidate.maxCount)} counted` : "";
-    return `<strong>${escapeHtml(candidate.name)}</strong><br>Latest observation ${escapeHtml(when)}${howMany}`;
+    const { summary, checklistUrl } = sightingDetails(candidate);
+    return `<div class="sighting-popup">
+      <strong>${escapeHtml(candidate.name)}</strong>
+      <span>${escapeHtml(summary)}</span>
+      ${sightingChecklistLink(checklistUrl, candidate.name)}
+    </div>`;
   }
   const pinnedIndex = state.pinnedIds.indexOf(candidate.id);
   const pinnedText = pinnedIndex >= 0 ? `<br>Pinned stop ${pinnedIndex + 1}` : "";
