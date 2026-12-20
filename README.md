@@ -4,9 +4,18 @@ A route-first birding planner for [birdtrip.org](https://birdtrip.org). Birdtrip
 
 Setting an optional departure time estimates when you would reach each stop and flags time-of-day mismatches — for example, arriving at a marsh at 2 PM when it is best at dawn. Sunrise and sunset are computed locally from the stop's coordinates; no extra API is needed. Ranked results can also be reordered into drive order.
 
+## Find this bird
+
+Choose **Find this bird**, enter a starting point and species, and set the date, earliest departure and latest return. Use the sample button to try a Snowy Plover outing from San Diego tomorrow morning. Each result is a separate round trip. Select its name to locate it on the map.
+
+Birdtrip compares up to five locations, allowing at least 20 minutes to watch and estimating both drives. It uses recent eBird counts, a small sample of complete checklists where available, local daylight and, for some coastal shorebirds, nearby NOAA tide predictions. Expand a checklist summary to see the dates and counts behind it. A reporting frequency from a few visits cannot predict your chance of seeing the bird.
+
+The planner skips personal eBird pins and sites whose names indicate access restrictions. Verify entry, hours and parking before leaving. Use **Species** to see the wider sightings map. Saved trips preserve the original results. Shared links rerun the search for the chosen date.
+
 ## Run
 
 ```sh
+npm ci
 npm start
 ```
 
