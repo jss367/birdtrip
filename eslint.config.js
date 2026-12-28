@@ -4,9 +4,10 @@ const globals = require("globals");
 // Flat config. ESLint ignores node_modules and .git by default.
 module.exports = [
   {
-    ignores: [".context/**"]
+    ignores: ["public/report-map.js", ".context/**"]
   },
   js.configs.recommended,
+  { files: ["lib/report-map.mjs"], languageOptions: { globals: globals.browser } },
   {
     // Browser client, loaded as a classic script (not a module).
     files: ["public/**/*.js"],

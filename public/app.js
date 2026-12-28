@@ -386,7 +386,7 @@ async function init() {
   els.balanceSlider.addEventListener("input", () => setBalance(els.balanceSlider.value));
   els.balanceSliderResults.addEventListener("input", () => setBalance(els.balanceSliderResults.value));
   els.shareTripButton.addEventListener("click", shareCurrentTrip);
-  els.downloadReportButton.addEventListener("click", downloadHtmlReport);
+  els.downloadReportButton.addEventListener("click", () => exportReport(false));
   els.settingsButton.addEventListener("click", () => openSettingsModal());
   els.closeSettingsButton.addEventListener("click", () => els.settingsModal.close());
   els.settingsModal.addEventListener("click", (event) => {
@@ -398,10 +398,7 @@ async function init() {
       event.clientY >= rect.top && event.clientY <= rect.bottom;
     if (!insidePanel) els.settingsModal.close();
   });
-  els.printButton.addEventListener("click", () => {
-    renderReport();
-    window.print();
-  });
+  els.printButton.addEventListener("click", () => exportReport(true));
   els.saveTripButton.addEventListener("click", saveCurrentTrip);
   els.loadTripButton.addEventListener("click", () => loadSelectedTrip());
   els.deleteTripButton.addEventListener("click", deleteSelectedTrip);
@@ -423,7 +420,9 @@ async function init() {
   els.previewBirdingRouteButton.addEventListener("click", previewBestBirdingRoute);
   els.pinBirdingRouteButton.addEventListener("click", pinBestBirdingRoute);
   els.compareBirdingRouteButton.addEventListener("click", compareBestBirdingRoute);
-  window.addEventListener("beforeprint", renderReport);
+  window.addEventListener("beforeprint", () => {
+    if (!exportingReport) renderReport();
+  });
   els.closeDetails.addEventListener("click", () => {
     els.detailsPanel.hidden = true;
     state.selectedId = null;
@@ -4585,7 +4584,7 @@ function setBusy(isBusy) {
       control.disabled = true;
       return;
     }
-    control.disabled = isBusy;
+    control.disabled = isBusy || (control === els.downloadReportButton && exportingReport);
   });
   if (!isBusy) {
     updateSavedTripControls();
@@ -8159,101 +8158,41 @@ function reportRoutePoints(stops) {
   return points;
 }
 
-function buildReportMapMarkup(isArea, orderedStops) {
-  const width = 900;
-  const height = 360;
-  const routeCoordinates = !isArea
-    ? (state.itinerary?.status === "ready" ? state.itinerary.route?.geometry?.coordinates : state.route?.geometry?.coordinates) || []
-    : [];
-  const mapStops = orderedStops.length ? orderedStops : state.results.slice(0, isArea ? 16 : 8);
-  const stopPins = mapStops.slice(0, isArea ? 16 : Math.max(mapStops.length, 8)).map((candidate, index) => ({
-    lat: candidate.lat,
-    lng: candidate.lng,
-    label: String(index + 1),
-    name: candidate.name
-  }));
-  const endpointPins = [
-    state.origin ? { ...state.origin, label: isArea ? "C" : "S", name: isArea ? "Search center" : "Start" } : null,
-    !isArea && state.destination ? { ...state.destination, label: "E", name: "End" } : null
+function reportMapLayout() {
+  const isArea = state.params.mode === "area";
+  if (!isArea && state.params.mode !== "route") return null;
+  const stops = reportOrderedStops(isArea);
+  const route = state.itinerary?.status === "ready" ? state.itinerary.route : state.route;
+  const coordinates = isArea ? [] : route?.geometry?.coordinates || [];
+  const center = isArea ? state.areaCenter : null;
+  const pins = [
+    center ? { ...center, label: "C", name: "Search center" } : null,
+    !isArea && state.origin ? { ...state.origin, label: "S", name: "Start" } : null,
+    !isArea && state.destination ? { ...state.destination, label: "E", name: "End" } : null,
+    ...(stops.length ? stops : state.results.slice(0, 8)).map(({ lat, lng, name }, index) => ({
+      lat, lng, name, label: String(index + 1), stop: true
+    }))
   ].filter(Boolean);
-  // The search radius in degrees at the area center, so the drawn radius
-  // matches the stops' projection instead of being a fixed pixel size.
-  const radiusKm = Number(state.params?.radiusKm);
-  const radiusDegrees = isArea && state.areaCenter && radiusKm > 0
-    ? {
-      lat: radiusKm / 111.32,
-      lng: radiusKm / (111.32 * Math.max(Math.cos(state.areaCenter.lat * Math.PI / 180), 0.01))
-    }
-    : null;
-  const radiusExtents = radiusDegrees
-    ? [
-      { lat: state.areaCenter.lat + radiusDegrees.lat, lng: state.areaCenter.lng + radiusDegrees.lng },
-      { lat: state.areaCenter.lat - radiusDegrees.lat, lng: state.areaCenter.lng - radiusDegrees.lng }
-    ]
-    : [];
-  const allPoints = [
-    ...routeCoordinates.map(([lng, lat]) => ({ lat, lng })),
-    ...stopPins,
-    ...endpointPins,
-    ...radiusExtents
-  ].filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lng));
+  return window.BirdtripReportMap?.layout({
+    pins, center, radiusKm: Number(state.params.radiusKm),
+    route: coordinates.map(([lng, lat]) => ({ lat, lng }))
+  });
+}
 
-  if (!allPoints.length) {
-    return `
-      <section class="report-map-card">
-        <h2>Offline map</h2>
-        <p>No coordinates were available for a schematic map.</p>
-      </section>`;
-  }
-
-  let minLat = Math.min(...allPoints.map((point) => point.lat));
-  let maxLat = Math.max(...allPoints.map((point) => point.lat));
-  let minLng = Math.min(...allPoints.map((point) => point.lng));
-  let maxLng = Math.max(...allPoints.map((point) => point.lng));
-  if (minLat === maxLat) {
-    minLat -= 0.05;
-    maxLat += 0.05;
-  }
-  if (minLng === maxLng) {
-    minLng -= 0.05;
-    maxLng += 0.05;
-  }
-
-  const pad = 34;
-  const project = (point) => {
-    const x = pad + ((point.lng - minLng) / (maxLng - minLng)) * (width - pad * 2);
-    const y = pad + ((maxLat - point.lat) / (maxLat - minLat)) * (height - pad * 2);
-    return { x, y };
-  };
-  const routePath = routeCoordinates
-    .map(([lng, lat]) => project({ lat, lng }))
-    .map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`)
-    .join(" ");
-  const centerPoint = isArea && state.areaCenter ? project(state.areaCenter) : null;
-  const radiusEllipse = centerPoint && radiusDegrees
-    ? {
-      rx: (radiusDegrees.lng / (maxLng - minLng)) * (width - pad * 2),
-      ry: (radiusDegrees.lat / (maxLat - minLat)) * (height - pad * 2)
-    }
-    : null;
-  const stopMarkers = stopPins.map((pin) => {
-    const point = project(pin);
-    return `
-      <g class="report-map-stop">
-        <circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="12"></circle>
-        <text x="${point.x.toFixed(1)}" y="${(point.y + 4).toFixed(1)}">${escapeHtml(pin.label)}</text>
-        <title>${escapeHtml(pin.label)}. ${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
-      </g>`;
-  }).join("");
-  const endpointMarkers = endpointPins.map((pin) => {
-    const point = project(pin);
-    return `
-      <g class="report-map-endpoint">
-        <rect x="${(point.x - 11).toFixed(1)}" y="${(point.y - 11).toFixed(1)}" width="22" height="22" rx="5"></rect>
-        <text x="${point.x.toFixed(1)}" y="${(point.y + 4).toFixed(1)}">${escapeHtml(pin.label)}</text>
-        <title>${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
-      </g>`;
-  }).join("");
+function buildReportMapMarkup(isArea, orderedStops, map) {
+  if (!map) return "<p>Map unavailable. Use the coordinates listed below.</p>";
+  const { width, height, circle, route, markers } = map;
+  const routePath = route.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const leaders = markers.filter(pin => pin.moved).map(({ x, y, badge }) => `
+    <line x1="${x}" y1="${y}" x2="${badge.x}" y2="${badge.y}" stroke="white" stroke-width="4"/>
+    <line x1="${x}" y1="${y}" x2="${badge.x}" y2="${badge.y}" stroke="#13483d" stroke-width="1.8"/>
+    <circle cx="${x}" cy="${y}" r="4" fill="#13483d" stroke="white" stroke-width="1.5"/>`).join("");
+  const badges = markers.map(pin => `
+    <g class="report-map-${pin.stop ? "stop" : "endpoint"}" transform="translate(${pin.badge.x.toFixed(1)} ${pin.badge.y.toFixed(1)})">
+      <title>${pin.stop ? pin.label + ". " : ""}${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
+      ${pin.stop ? '<circle r="14"/>' : '<rect x="-13" y="-13" width="26" height="26" rx="5"/>'}
+      <text y="5">${pin.label}</text>
+    </g>`).join("");
 
   return `
     <section class="report-map-card">
@@ -8261,14 +8200,17 @@ function buildReportMapMarkup(isArea, orderedStops) {
         <h2>Offline map</h2>
         ${!isArea ? reportDirectionsLink(reportRoutePoints(orderedStops), "Full route directions") : ""}
       </div>
-      <svg class="report-map" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(isArea ? "Schematic area map" : "Schematic route map")}">
-        <rect class="report-map-bg" x="0" y="0" width="${width}" height="${height}"></rect>
-        ${radiusEllipse ? `<ellipse class="report-map-radius" cx="${centerPoint.x.toFixed(1)}" cy="${centerPoint.y.toFixed(1)}" rx="${radiusEllipse.rx.toFixed(1)}" ry="${radiusEllipse.ry.toFixed(1)}"></ellipse>` : ""}
-        ${routePath ? `<polyline class="report-map-route" points="${routePath}"></polyline>` : ""}
-        ${endpointMarkers}
-        ${stopMarkers}
+      <svg class="report-map" viewBox="0 0 ${width} ${height}" role="img" aria-label="${isArea ? "Search area" : "Route"} and numbered stops">
+        <rect class="report-map-bg" width="${width}" height="${height}"></rect>
+        ${circle ? `<circle class="report-map-radius" cx="${circle.x}" cy="${circle.y}" r="${circle.r}"/>` : ""}
+        ${routePath ? `<polyline class="report-map-route" points="${routePath}"/>` : ""}
+        ${leaders}
+        ${badges}
       </svg>
-      <p class="report-note">This schematic map is embedded in the packet for offline use. OpenStreetMap, Google Maps, and eBird links require signal when opened.</p>
+      <p class="report-note">${isArea ? "C marks the search center. The dashed circle shows the search radius." : "S marks the start and E marks the end."}
+        ${leaders ? "Lines connect offset numbers or letters to their locations." : ""}
+        <span class="map-credit">Location diagram only. The background map is unavailable.</span>
+      </p>
     </section>`;
 }
 
@@ -8371,7 +8313,7 @@ function targetDisplayName(target, matches) {
 
 function buildFallbackNotesBlock(isArea, orderedStops) {
   const notes = [
-    "Coordinates, stop order, species lists, and the schematic map are saved in this packet for no-signal use.",
+    "Coordinates, stop order, species lists, and the map are saved in this packet for no-signal use.",
     "External map, directions, and eBird links are included for reconnecting later; if they do not load, navigate by the listed coordinates.",
     "Recent sightings are a planning snapshot. Check access signs, closures, daylight, weather, and safety before birding a stop."
   ];
@@ -8398,7 +8340,7 @@ function renderReport() {
   els.report.innerHTML = buildReportMarkup();
 }
 
-function buildReportMarkup() {
+function buildReportMarkup(map = reportMapLayout()) {
   const p = state.params;
   if (p.mode === "find") return finderView(true).html;
   if (p.mode === "species") return buildSpeciesReportMarkup();
@@ -8491,7 +8433,7 @@ function buildReportMarkup() {
     <p class="report-sub">${escapeHtml(state.routeName || "")} · Generated ${escapeHtml(generated)}</p>
     ${paramsBlock}
     ${summaryBlock}
-    ${buildReportMapMarkup(isArea, orderedStops)}
+    ${buildReportMapMarkup(isArea, orderedStops, map)}
     ${buildStopOrderBlock(isArea, orderedStops)}
     ${buildTargetCoverageBlock()}
     ${buildFallbackNotesBlock(isArea, orderedStops)}
@@ -8563,23 +8505,76 @@ function buildSpeciesReportMarkup() {
   `;
 }
 
-function downloadHtmlReport() {
+async function embedMap(report, map) {
+  const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+  image.setAttribute("width", map.width);
+  image.setAttribute("height", map.height);
+  image.setAttribute("href", await window.BirdtripReportMap.basemap(map));
+  await image.decode?.();
+  report.querySelector(".report-map-bg").after(image);
+  report.querySelector(".map-credit").innerHTML = `
+    <a href="https://openfreemap.org/">OpenFreeMap</a>
+    © <a href="https://openmaptiles.org/">OpenMapTiles</a>
+    © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>`;
+}
+
+let exportingReport = false;
+
+async function exportReport(print) {
+  if (exportingReport) return;
   if (!hasReportableSearch()) {
-    setStatus("Nothing to export", `Run a ${reportModeNoun()} search before downloading a report.`);
+    setStatus("Nothing to export", `Run a ${reportModeNoun()} search before exporting a report.`);
     return;
   }
 
-  renderReport();
-  const documentHtml = buildStandaloneReportDocument(buildReportMarkup());
-  downloadBlob(documentHtml, "text/html;charset=utf-8", reportFileName());
-  setStatus("Report downloaded", "Saved a standalone HTML trip report for offline reference.");
+  // Freeze the report before fetching tiles. A later search or a changed
+  // itinerary must never put one trip's markers on another trip's map.
+  const params = state.params;
+  const map = reportMapLayout();
+  const report = document.createElement("div");
+  report.innerHTML = buildReportMarkup(map);
+  const fileName = reportFileName();
+  const title = reportTitle();
+  let mapUnavailable = false;
+  exportingReport = true;
+  els.downloadReportButton.disabled = els.printButton.disabled = true;
+  try {
+    if (map) {
+      setStatus("Preparing offline map", "Saving roads, water, and place names with your stops.");
+      try {
+        await embedMap(report, map);
+      } catch (error) {
+        mapUnavailable = true;
+        console.warn("Exporting the stop diagram without a background map", error);
+      }
+    }
+    if (print) {
+      els.report.replaceChildren(...report.childNodes);
+      window.print();
+    } else {
+      downloadBlob(buildStandaloneReportDocument(report.innerHTML, title), "text/html;charset=utf-8", fileName);
+    }
+    if (state.params === params && !state.searchInFlight) {
+      setStatus(print ? "Report ready" : "Report downloaded",
+        mapUnavailable
+          ? "The background map was unavailable. The report includes a stop diagram."
+          : "Your report is ready for offline reference.");
+    }
+  } finally {
+    exportingReport = false;
+    els.downloadReportButton.disabled = state.searchInFlight;
+    els.printButton.disabled = false;
+  }
 }
 
-function buildStandaloneReportDocument(reportMarkup) {
+function reportTitle() {
   const mode = state.params?.mode;
-  const title = state.routeName
+  return state.routeName
     ? `Birdtrip - ${state.routeName}`
     : `Birdtrip ${mode === "area" ? "Area" : mode === "species" ? "Species" : "Trip"} Report`;
+}
+
+function buildStandaloneReportDocument(reportMarkup, title = reportTitle()) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8716,7 +8711,7 @@ a {
 }
 
 .report .report-map-radius {
-  fill: rgba(59, 130, 246, 0.11);
+  fill: none;
   stroke: #3b82f6;
   stroke-dasharray: 7 6;
   stroke-width: 2;
@@ -8745,7 +8740,7 @@ a {
 .report .report-map-stop text,
 .report .report-map-endpoint text {
   fill: white;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 900;
   text-anchor: middle;
 }

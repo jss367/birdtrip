@@ -3213,7 +3213,7 @@ button.stop-chip {
 }
 
 .report .report-map-radius {
-  fill: rgba(59, 130, 246, 0.11);
+  fill: none;
   stroke: #3b82f6;
   stroke-dasharray: 7 6;
   stroke-width: 2;
@@ -3242,7 +3242,7 @@ button.stop-chip {
 .report .report-map-stop text,
 .report .report-map-endpoint text {
   fill: white;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 900;
   text-anchor: middle;
 }
