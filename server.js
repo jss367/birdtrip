@@ -6,6 +6,7 @@ const path = require("path");
 const timeZoneAt = require("@photostructure/tz-lookup");
 const { validDate, checklistSample, tidePredictions } = require("./lib/find-bird");
 const { createTripStore, SLUG_PATTERN } = require("./lib/trip-store");
+const { annotateObservations, loadAbaChecklist } = require("./lib/aba-checklist");
 
 const PORT = Number(process.env.PORT || 4177);
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -49,6 +50,8 @@ const SHARED_TRIP_PAGE_PATTERN = /^\/t\/[A-Za-z0-9]{8,64}\/?$/;
 let tripStore = process.env.DATABASE_URL
   ? createTripStore({ connectionString: process.env.DATABASE_URL })
   : null;
+// Null unless ABA_CHECKLIST_CSV names a readable checklist; see lib/aba-checklist.js.
+let abaChecklist = loadAbaChecklist(process.env.ABA_CHECKLIST_CSV || "");
 const tripCreatesByIp = new Map();
 const cache = new Map();
 const pendingUpstreamRequests = new Map();
@@ -1208,7 +1211,7 @@ async function handleApi(req, res, url) {
       }
 
       const data = await fetchJson(endpoint.toString(), { "x-ebirdapitoken": String(token) });
-      return sendJson(res, 200, data);
+      return sendJson(res, 200, annotateObservations(abaChecklist, data));
     }
 
     if (url.pathname === "/api/ebird/hotspots") {
@@ -1250,7 +1253,7 @@ async function handleApi(req, res, url) {
       endpoint.searchParams.set("includeProvisional", "true");
 
       const data = await fetchJson(endpoint.toString(), { "x-ebirdapitoken": String(token) });
-      return sendJson(res, 200, data);
+      return sendJson(res, 200, annotateObservations(abaChecklist, data));
     }
 
     if (url.pathname === "/api/ebird/checklist-sample") {
@@ -1529,6 +1532,10 @@ function setTripStore(store) {
   tripStore = store;
 }
 
+function setAbaChecklist(checklist) {
+  abaChecklist = checklist;
+}
+
 module.exports = {
   acquireSeasonalityBuildSlot,
   buildSeasonality,
@@ -1543,5 +1550,6 @@ module.exports = {
   rateLimitKey,
   readJsonBody,
   server,
+  setAbaChecklist,
   setTripStore
 };

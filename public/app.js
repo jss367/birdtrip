@@ -67,6 +67,7 @@ const state = {
 
 const ranking = window.BirdtripRanking;
 const timing = window.BirdtripTiming;
+const abaCodes = window.BirdtripAbaCodes;
 const navigationExport = window.BirdtripNavigationExport;
 const SCORING_VERSION = 2;
 const DISCOVERY_QUERY_RADIUS_KM = 200;
@@ -2422,6 +2423,7 @@ function serializeCandidate(candidate) {
     name: candidate.name,
     lat: candidate.lat,
     lng: candidate.lng,
+    countryCode: candidate.countryCode,
     observations: candidate.observations,
     notable: candidate.notable,
     liferSpecies: candidate.liferSpecies,
@@ -6205,6 +6207,7 @@ function buildCandidatesFromHotspots(evidence, params, routeIndex, areaCenter = 
       name: hotspot.locName || "Unnamed birding location",
       lat: hotspot.lat,
       lng: hotspot.lng,
+      countryCode: hotspot.countryCode || "",
       observations,
       seen,
       species,
@@ -7291,7 +7294,7 @@ function renderDetails(candidate) {
   const isArea = state.params?.mode === "area";
   const species = groupSpecies(candidate).slice(0, 80);
   const notable = prioritizedNotableReports(candidate, 20);
-  const lifers = candidate.liferSpecies.slice(0, 30);
+  const lifers = abaRarestFirst(candidate.liferSpecies, candidate).slice(0, 30);
   const unseenNearbyNotables = unseenNotableSpecies(candidate);
   const nearbyRadiusKm = notableSearchRadiusKm();
   const links = candidateLinks(candidate);
@@ -7350,7 +7353,7 @@ function renderDetails(candidate) {
     ${lifers.length ? `
       <section class="species-list">
         <h4>Unseen Species Reported Recently</h4>
-        <ul>${lifers.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small></li>`).join("")}</ul>
+        <ul>${lifers.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${abaCodeBadge(obs, candidate)}</li>`).join("")}</ul>
       </section>
     ` : ""}
     ${candidate.targetMatches.length ? `
@@ -7363,7 +7366,7 @@ function renderDetails(candidate) {
       <section class="species-list">
         <h4>Nearby Notable Reports</h4>
         <p class="species-list-note">Reported within ${nearbyRadiusKm} km of this stop; reports may be from other nearby locations.</p>
-        <ul>${notable.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${notableUnseenBadge(obs)}</li>`).join("")}</ul>
+        <ul>${notable.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${abaCodeBadge(obs, candidate)}${notableUnseenBadge(obs)}</li>`).join("")}</ul>
       </section>
     ` : ""}
     ${species.length ? `
@@ -7874,26 +7877,48 @@ function unseenNotableSpecies(candidate, lifeList = state.lifeList.species) {
   return Array.from(unseen.values());
 }
 
+// Puts the reports most worth a look first: one report of each ABA Code 3 to 5
+// species (rarest first), then one report of each species not on the life
+// list. Every other report keeps eBird's order, so a rarity that many people
+// reported cannot push the rest of the list out of view.
 function prioritizedNotableReports(candidate, limit) {
-  const observations = candidate.notable || [];
-  if (!state.lifeList.species.size) return observations.slice(0, limit);
-
-  const prioritizedIndexes = new Set();
-  const unseenSpecies = new Set();
-  const prioritized = [];
-  observations.forEach((obs, index) => {
-    if (isSeenObservation(obs, state.lifeList.species)) return;
+  const lifeList = state.lifeList.species;
+  const listed = new Set();
+  const ranked = (candidate.notable || []).map((obs, index) => {
     const key = normalizeName(obs.comName || obs.sciName || obs.speciesCode);
-    if (!key || unseenSpecies.has(key)) return;
-    unseenSpecies.add(key);
-    prioritizedIndexes.add(index);
-    prioritized.push(obs);
+    const first = Boolean(key) && !listed.has(key);
+    if (first) listed.add(key);
+    const code = first ? abaCodeOf(obs, candidate) : 0;
+    return {
+      obs,
+      index,
+      rarity: code >= 3 ? code : 0,
+      unseen: first && lifeList.size > 0 && !isSeenObservation(obs, lifeList) ? 1 : 0
+    };
   });
+  ranked.sort((a, b) => b.rarity - a.rarity || b.unseen - a.unseen || a.index - b.index);
+  return ranked.slice(0, limit).map((entry) => entry.obs);
+}
 
-  observations.forEach((obs, index) => {
-    if (!prioritizedIndexes.has(index)) prioritized.push(obs);
-  });
-  return prioritized.slice(0, limit);
+// ABA codes rate a species across the US and Canada, so they are shown only
+// at stops there. A trip saved before stops recorded a country shows none.
+function abaCodeOf(obs, candidate) {
+  return abaCodes.isAbaAreaCountry(candidate?.countryCode) ? abaCodes.flaggedCode(obs) : 0;
+}
+
+function abaRarestFirst(observations, candidate) {
+  return observations.slice().sort((a, b) => abaCodeOf(b, candidate) - abaCodeOf(a, candidate));
+}
+
+function abaCodeBadge(obs, candidate) {
+  const code = abaCodeOf(obs, candidate);
+  if (!code) return "";
+  return `<span class="aba-code-badge aba-code-${code}" title="${escapeHtml(abaCodes.describe(code))}">ABA ${code}</span>`;
+}
+
+function abaCodeNote(obs, candidate) {
+  const code = abaCodeOf(obs, candidate);
+  return code ? ` — ABA Code ${code}` : "";
 }
 
 function notableUnseenBadge(obs) {
@@ -8486,8 +8511,8 @@ function buildReportMarkup() {
               ${param("eBird", `<a href="${escapeHtml(links.ebirdUrl)}">${escapeHtml(links.ebirdUrl)}</a>`, { raw: true })}
             </dl>
             ${candidate.targetMatches.length ? `<h4>Species targets</h4><ul>${candidate.targetMatches.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")}${obs.obsDt ? ` <small>${escapeHtml(obs.obsDt)}</small>` : ""}</li>`).join("")}</ul>` : ""}
-            ${candidate.liferSpecies.length ? `<h4>Unseen species reported recently at this stop</h4><ul>${candidate.liferSpecies.slice(0, 20).map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")}</li>`).join("")}</ul>` : ""}
-            ${notable.length ? `<h4>Nearby notable reports (within ${notableSearchRadiusKm(p)} km)</h4><ul>${notable.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${state.lifeList.species.size && !isSeenObservation(obs, state.lifeList.species) ? " — unseen nearby" : ""}</li>`).join("")}</ul>` : ""}
+            ${candidate.liferSpecies.length ? `<h4>Unseen species reported recently at this stop</h4><ul>${abaRarestFirst(candidate.liferSpecies, candidate).slice(0, 20).map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")}${abaCodeNote(obs, candidate)}</li>`).join("")}</ul>` : ""}
+            ${notable.length ? `<h4>Nearby notable reports (within ${notableSearchRadiusKm(p)} km)</h4><ul>${notable.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${abaCodeNote(obs, candidate)}${state.lifeList.species.size && !isSeenObservation(obs, state.lifeList.species) ? " — unseen nearby" : ""}</li>`).join("")}</ul>` : ""}
             <h4>Recent species</h4>
             <ul>${species.map((sp) => `<li>${escapeHtml(sp.name)} <small>×${sp.count}</small></li>`).join("")}</ul>
           </div>`;

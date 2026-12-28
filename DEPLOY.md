@@ -36,6 +36,14 @@ DATABASE_URL=postgres://user:pass@host/db?sslmode=require
 
 Any managed Postgres works; Neon's free tier is a good fit since Render's free plan has no persistent disk. The app creates its own `trips` table on first use. If `DATABASE_URL` is unset, the share button falls back to long query-parameter links and everything else works unchanged. Shared trips that go unopened for 90 days are deleted automatically (swept opportunistically on writes — no cron needed).
 
+ABA rarity code badges are optional and need the ABA Checklist CSV, which is not in this repository because the ABA forbids reproducing it without written permission. Get that permission before enabling the badges on a public site.
+
+```sh
+ABA_CHECKLIST_CSV=/etc/secrets/ABA_Checklist.csv
+```
+
+On Render, upload the CSV as a Secret File named `ABA_Checklist.csv`; Render mounts secret files at `/etc/secrets/<filename>`. With Docker, mount the file into the container and set the variable to its path. The server reads the file once at startup and logs the checklist version and species count, or the reason it could not load the file. Replace the file and restart when the ABA publishes a new version.
+
 ### Caching and rate limiting
 
 The server uses a bounded in-memory cache for successful upstream responses and coalesces concurrent identical requests. Defaults can be tuned with:
