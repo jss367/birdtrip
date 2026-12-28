@@ -4,7 +4,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 COPY package*.json ./
-COPY lib/aba-checklist.js lib/install-aba-checklist.js ./lib/
+COPY lib/aba-checklist.js lib/install-aba-checklist.js lib/report-map.mjs lib/build-report-map.js ./lib/
 RUN npm ci --omit=dev
 
 COPY public ./public
