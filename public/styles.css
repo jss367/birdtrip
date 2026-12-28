@@ -820,8 +820,13 @@ select {
   gap: 10px;
 }
 
-.depart-time-field {
-  grid-column: 1 / -1;
+.route-setting {
+  align-content: start;
+  min-width: 0;
+}
+
+.route-setting input {
+  height: 2.625rem;
 }
 
 .number-field {

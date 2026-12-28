@@ -26,6 +26,38 @@ test("coverage sampling scales with route length and reports partial coverage", 
   assert.ok(partial.requiredSamples > 16);
 });
 
+test("skipping early miles reallocates samples while preserving full-route progress", () => {
+  const coordinates = [[0, 0], [1, 0], [1, 1]];
+  const options = { corridorRadiusKm: 25, queryRadiusKm: 50, maxSamples: 3 };
+  const full = ranking.sampleRouteForCoverage(coordinates, options);
+  const remaining = ranking.sampleRouteForCoverage(coordinates, { ...options, startProgress: 0.75 });
+  assert.equal(full.coverageComplete, false);
+  assert.equal(remaining.coverageComplete, true);
+  assert.equal(remaining.totalKm, full.totalKm);
+  assert.equal(remaining.samples.length, 3);
+  assert.ok(Math.abs(remaining.samples[0].lat - 0.5) < 1e-8);
+  assert.equal(remaining.samples[0].lng, 1);
+  assert.deepEqual(remaining.samples.map(p => Number(p.progress.toFixed(3))), [0.75, 0.875, 1]);
+});
+
+test("the cutoff uses distance along the original route and includes the boundary", () => {
+  // The route doubles back. The final hotspot is closer to home than the early one.
+  const route = ranking.createRouteIndex([[0, 0], [1, 0], [1, 0.1], [0, 0.1]]);
+  const hotspots = [
+    { locId: "early", lat: 0, lng: 0.8 },
+    { locId: "boundary", lat: 0.05, lng: 1 },
+    { locId: "late", lat: 0.1, lng: 0.1 }
+  ];
+  const start = route.distanceTo(hotspots[1]).progress;
+  const hits = ranking.filterHotspotsByCorridor(hotspots, route, 25, start);
+  assert.deepEqual(hits.map(h => h.locId), ["boundary", "late"]);
+  assert.equal(hits[0].searchProgress, 0);
+  assert.equal(hits[0].routeProgress, start);
+  assert.ok(hits[1].routeProgress > 0.95);
+  assert.ok(hits[1].searchProgress < hits[1].routeProgress);
+  assert.deepEqual(ranking.filterHotspotsByCorridor(hotspots, route, 25, 1), []);
+});
+
 test("coverage sampling preserves an infeasible query radius", () => {
   const result = ranking.sampleRouteForCoverage([[0, 0], [1, 0]], {
     corridorRadiusKm: 25,

@@ -117,6 +117,8 @@ const els = {
   balanceSliderResults: document.querySelector("#balanceSliderResults"),
   balanceHintResults: document.querySelector("#balanceHintResults"),
   maxDetour: document.querySelector("#maxDetour"),
+  skipMiles: document.querySelector("#skipMiles"),
+  skipMilesField: document.querySelector("#skipMilesField"),
   recentDays: document.querySelector("#recentDays"),
   radiusKm: document.querySelector("#radiusKm"),
   radiusKmLabel: document.querySelector("#radiusKmLabel"),
@@ -235,6 +237,7 @@ const PREF_FIELDS = [
   "destination",
   "mapProvider",
   "maxDetour",
+  "skipMiles",
   "recentDays",
   "radiusKm",
   "maxStops",
@@ -380,7 +383,7 @@ async function init() {
     unlockSharedField("maxDetour");
     updateInputSummaries();
   });
-  for (const field of ["recentDays", "radiusKm", "maxStops"]) {
+  for (const field of ["skipMiles", "recentDays", "radiusKm", "maxStops"]) {
     els[field].addEventListener("input", () => unlockSharedField(field));
   }
   els.balanceSlider.addEventListener("input", () => setBalance(els.balanceSlider.value));
@@ -508,6 +511,7 @@ function readSharedSearchFromUrl() {
     ...Object.fromEntries(VISIT_FIELDS.map((field) => [field, search.get(field)])),
     mapProvider: search.get("mapProvider"),
     maxDetour: search.get("maxDetour"),
+    skipMiles: search.get("skipMiles"),
     recentDays: search.get("recentDays"),
     radiusKm: search.get("radiusKm"),
     maxStops: search.get("maxStops"),
@@ -542,6 +546,7 @@ function sanitizeSharedSearch(raw, options = {}) {
     backBy: cleanTimeString(raw.backBy),
     mapProvider: raw.mapProvider === "google" ? "google" : "osm",
     maxDetour: cleanSharedNumber(raw.maxDetour, 0, 240),
+    skipMiles: cleanSkipMiles(raw.skipMiles),
     recentDays: cleanSharedNumber(raw.recentDays, 1, 30),
     radiusKm: cleanSharedNumber(raw.radiusKm, 1, 50),
     maxStops: cleanSharedNumber(raw.maxStops, 3, 20),
@@ -619,6 +624,11 @@ function applySharedSearch(shared) {
   }
   if (shared.mapProvider) els.mapProvider.value = shared.mapProvider;
   if (shared.maxDetour) els.maxDetour.value = shared.maxDetour;
+  if (shared.mode === "route") {
+    // Older links search the entire drive, even if the recipient usually skips miles.
+    els.skipMiles.value = String(shared.skipMiles);
+    sharedFieldLocks.add("skipMiles");
+  }
   if (shared.recentDays) els.recentDays.value = shared.recentDays;
   if (shared.radiusKm) els.radiusKm.value = shared.radiusKm;
   if (shared.maxStops) els.maxStops.value = shared.maxStops;
@@ -681,6 +691,12 @@ function cleanSharedIdList(values, maxItems) {
 function cleanTimeString(value) {
   const text = String(value || "").trim();
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : "";
+}
+
+function cleanSkipMiles(value) {
+  if (typeof value !== "string" && typeof value !== "number") return 0;
+  const distance = Number(value);
+  return Number.isSafeInteger(distance) && distance > 0 ? distance : 0;
 }
 
 function cleanSharedNumber(value, min, max) {
@@ -2022,10 +2038,12 @@ function setSearchMode(mode, options = {}) {
   els.destinationField.hidden = isAreaLike;
   els.destination.required = !isAreaLike;
   els.maxDetourField.hidden = state.mode !== "route";
+  els.skipMilesField.hidden = isAreaLike;
   els.balanceField.hidden = isSpecies;
   document.querySelector("#comparisonListGroup").hidden = isSpecies;
   syncBalanceControls();
   els.maxDetour.disabled = isAreaLike;
+  els.skipMiles.disabled = isAreaLike;
   els.maxStops.disabled = isFinder;
   els.departTimeField.hidden = state.mode !== "route";
   els.departTime.disabled = isAreaLike;
@@ -2266,6 +2284,7 @@ function readTripSettings() {
       destination: typeof state.params.destination === "string" ? state.params.destination : els.destination.value,
       mapProvider: typeof state.params.mapProvider === "string" ? state.params.mapProvider : state.provider,
       maxDetour: Number.isFinite(state.params.maxDetour) ? String(state.params.maxDetour) : els.maxDetour.value,
+      ...(state.params.mode === "route" ? { skipMiles: String(state.params.skipMiles ?? 0) } : {}),
       recentDays: Number.isFinite(state.params.recentDays) ? String(state.params.recentDays) : els.recentDays.value,
       radiusKm: Number.isFinite(state.params.radiusKm) ? String(state.params.radiusKm) : els.radiusKm.value,
       maxStops: Number.isFinite(state.params.maxStops) ? String(state.params.maxStops) : els.maxStops.value,
@@ -2292,9 +2311,9 @@ function applyTripSettings(settings) {
   for (const field of [...PREF_FIELDS, ...VISIT_FIELDS]) {
     if (typeof settings[field] === "string" && els[field]) els[field].value = settings[field];
   }
-  // Trips saved before departTime existed carry no stored value; clear the
-  // field so a stale visible time is not silently applied when rerunning.
+  // Clear missing route settings so older trips never inherit a new cutoff or departure time.
   if (typeof settings.departTime !== "string") els.departTime.value = "";
+  if (settings.searchMode === "route") els.skipMiles.value = String(cleanSkipMiles(settings.skipMiles));
   if (typeof settings.searchMode === "string") {
     setSearchMode(settings.searchMode, { persist: false });
   }
@@ -2858,6 +2877,7 @@ function useSampleRoute() {
     els.origin.value = "Yuma, AZ";
     els.destination.value = "Phoenix, AZ";
     els.maxDetour.value = "60";
+    els.skipMiles.value = "0";
     els.recentDays.value = "14";
     els.radiusKm.value = "25";
     els.maxStops.value = "10";
@@ -3068,13 +3088,24 @@ async function runRouteSearch(params) {
     return;
   }
 
-  setStatus("Discovering stops", "Finding known eBird hotspots across the complete route corridor.");
+  const routeMiles = miles(route.distanceMeters);
+  if (params.skipMiles > 0 && params.skipMiles >= routeMiles) {
+    const message = `This drive is ${routeMiles.toFixed(1)} mi. Reduce “Skip first” or set it to 0 to search the whole route.`;
+    setStatus("Entire route skipped", message);
+    els.resultContext.textContent = state.routeName;
+    renderEmptyResults("route", message);
+    return;
+  }
+  const startProgress = params.skipMiles > 0 ? params.skipMiles / routeMiles : 0;
+  setStatus("Discovering stops", "Finding known eBird hotspots along the route.");
   const discoveryPlan = ranking.sampleRouteForCoverage(route.geometry.coordinates, {
+    startProgress,
     corridorRadiusKm: params.radiusKm,
     queryRadiusKm: DISCOVERY_QUERY_RADIUS_KM,
     maxSamples: MAX_DISCOVERY_SAMPLES
   });
   const activityPlan = ranking.sampleRouteForCoverage(route.geometry.coordinates, {
+    startProgress,
     corridorRadiusKm: params.radiusKm,
     queryRadiusKm: ACTIVITY_QUERY_RADIUS_KM,
     maxSamples: MAX_ACTIVITY_SAMPLES
@@ -3093,7 +3124,8 @@ async function runRouteSearch(params) {
     fetchHotspotDirectoryForRoute(
       discoveryPlan.samples,
       routeIndex,
-      params
+      params,
+      startProgress
     ),
     fetchRecentForSamples(activityPlan.samples, params, activityPlan.queryRadiusKm)
   ]);
@@ -3121,7 +3153,11 @@ async function runRouteSearch(params) {
   );
 
   if (!candidates.length) {
-    setStatus("No candidates", "No known eBird hotspots were found in the covered route corridor. Try a wider radius.");
+    const message = startProgress
+      ? `No hotspots found after mile ${params.skipMiles}. Reduce “Skip first” or widen the corridor.`
+      : "No known eBird hotspots were found in the covered route corridor. Try a wider radius.";
+    setStatus("No candidates", message);
+    renderEmptyResults("search-x", message);
     els.resultContext.textContent = "No birding locations matched the current route settings.";
     renderWarnings();
     return;
@@ -3585,6 +3621,7 @@ function readParams() {
     recentDays: clamp(Number(els.recentDays.value || 14), 1, 30),
     radiusKm: clamp(Number(els.radiusKm.value || 25), 1, 50),
     maxStops: clamp(Number(els.maxStops.value || 10), 3, 20),
+    skipMiles: state.mode === "route" ? cleanSkipMiles(els.skipMiles.value) : 0,
     departTime: cleanTimeString(els.departTime.value),
     mapProvider: state.provider,
     token: els.apiToken.value.trim(),
@@ -3806,7 +3843,11 @@ function buildShareTripData() {
     maxStops: clamp(Number(els.maxStops.value || 10), 3, 20),
     autoRun: true
   };
-  if (state.mode === "route") data.destination = cleanSharedText(els.destination.value, 160);
+  if (state.mode === "route") {
+    data.destination = cleanSharedText(els.destination.value, 160);
+    const skipMiles = cleanSkipMiles(els.skipMiles.value);
+    if (skipMiles) data.skipMiles = skipMiles;
+  }
   if (usesSpecies(state.mode) && els.speciesQuery.value.trim()) {
     data.species = cleanSharedText(els.speciesQuery.value, 80);
   }
@@ -3839,6 +3880,7 @@ function buildShareUrl(options = {}) {
   }
   url.searchParams.set("mapProvider", data.mapProvider);
   url.searchParams.set("maxDetour", String(data.maxDetour));
+  if (data.skipMiles) url.searchParams.set("skipMiles", String(data.skipMiles));
   url.searchParams.set("recentDays", String(data.recentDays));
   url.searchParams.set("radiusKm", String(data.radiusKm));
   url.searchParams.set("maxStops", String(data.maxStops));
@@ -4580,7 +4622,7 @@ function setBusy(isBusy) {
       control.disabled = true;
       return;
     }
-    if ((control === els.maxDetour || control === els.departTime) && state.mode !== "route") {
+    if ((control === els.maxDetour || control === els.skipMiles || control === els.departTime) && state.mode !== "route") {
       control.disabled = true;
       return;
     }
@@ -5760,7 +5802,7 @@ async function fetchRecentForSamples(samples, params, queryRadiusKm = params.rad
   return all;
 }
 
-async function fetchHotspotDirectoryForRoute(samples, routeIndex, params) {
+async function fetchHotspotDirectoryForRoute(samples, routeIndex, params, startProgress) {
   const chunks = [];
   for (let i = 0; i < samples.length; i += 4) chunks.push(samples.slice(i, i + 4));
   const byId = new Map();
@@ -5789,7 +5831,7 @@ async function fetchHotspotDirectoryForRoute(samples, routeIndex, params) {
     addWarning(`${failed} of ${samples.length} hotspot-directory requests failed; corridor discovery is partial.`);
   }
 
-  return ranking.filterHotspotsByCorridor(byId.values(), routeIndex, params.radiusKm);
+  return ranking.filterHotspotsByCorridor(byId.values(), routeIndex, params.radiusKm, startProgress);
 }
 
 function applyActivityPrior(hotspots, observationsBySample, params) {
@@ -5879,7 +5921,7 @@ function shortlistHotspots(hotspots, params, mode) {
       if (selectedIds.has(hotspot.locId)) return false;
       const normalized = mode === "area"
         ? (hotspot.areaAngle + Math.PI) / (2 * Math.PI)
-        : hotspot.routeProgress;
+        : hotspot.searchProgress;
       return normalized >= band / bandCount && normalized <= (band + 1) / bandCount;
     });
     if (inBand) inBand.geographicRepresentative = true;
@@ -6036,8 +6078,8 @@ function reserveRouteUnseenEvidence(hotspots, alreadySelected, params) {
   };
   for (let band = 0; band < limit; band += 1) {
     add(dropped.find((hotspot) => (
-      hotspot.routeProgress >= band / limit
-      && hotspot.routeProgress <= (band + 1) / limit
+      hotspot.searchProgress >= band / limit
+      && hotspot.searchProgress <= (band + 1) / limit
     )));
   }
   dropped.forEach(add);
@@ -7686,6 +7728,10 @@ function pluralize(noun, count) {
 
 function candidateChips(candidate, index) {
   const chips = [];
+  if (state.params?.skipMiles && state.route && Number.isFinite(candidate.routeProgress)) {
+    const mile = formatMiles(miles(state.route.distanceMeters) * candidate.routeProgress);
+    chips.push(`<span class="stop-chip" title="Nearest point on the direct route">Mile ${mile}</span>`);
+  }
   if (candidate.evidence?.recent?.status === "failed") {
     chips.push('<span class="stop-chip">limited evidence</span>');
   } else if (!candidate.species.size) {
@@ -7996,6 +8042,7 @@ function renderInsights() {
     if (state.itinerary?.status === "ready") {
       routeText = `${state.routeName}: ${state.pinnedIds.length} pinned stops add ${formatMinutes(state.itinerary.addedMinutes)}; total drive ${formatMinutes(state.itinerary.route.durationSeconds / 60)}.`;
     }
+    if (state.route && state.params?.skipMiles) routeText += ` Skipping the first ${state.params.skipMiles} mi.`;
     els.tripPlanSummary.textContent = routeText;
   }
 
@@ -8365,6 +8412,7 @@ function buildReportMarkup(map = reportMapLayout()) {
       ${departParam}
       ${param("Map service", providerLabel(p.mapProvider))}
       ${isArea ? "" : param("Max added", `${p.maxDetour} min`)}
+      ${!isArea && p.skipMiles ? param("Skip first", `${p.skipMiles} mi`) : ""}
       ${param(isArea ? "Area radius" : "Corridor radius", `${p.radiusKm} km`)}
       ${param("Recent window", `${p.recentDays} days`)}
       ${param("Max stops", p.maxStops)}

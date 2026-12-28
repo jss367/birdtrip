@@ -226,10 +226,18 @@
                 <small>max</small>
               </div>
             </label>
-            <label id="departTimeField" class="depart-time-field">
+            <label id="skipMilesField" class="route-setting">
+              <span>Skip first</span>
+              <div class="number-field">
+                <input id="skipMiles" name="skipMiles" type="number" min="0" step="1" value="0" aria-describedby="skipMilesHint">
+                <small>mi</small>
+              </div>
+              <small class="field-hint" id="skipMilesHint">Miles to skip along the route. Use 0 to search the whole drive.</small>
+            </label>
+            <label id="departTimeField" class="route-setting">
               <span>Leave at</span>
               <input id="departTime" name="departTime" type="time">
-              <small class="field-hint">Optional. Estimates arrival at each stop and flags bad timing, e.g. reaching a marsh at 2 PM when it is best at dawn.</small>
+              <small class="field-hint">Optional. Estimate arrival times and see when birding may be better.</small>
             </label>
           </div>
           <div class="balance-field" id="balanceField">
