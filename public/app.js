@@ -386,7 +386,7 @@ async function init() {
   els.balanceSlider.addEventListener("input", () => setBalance(els.balanceSlider.value));
   els.balanceSliderResults.addEventListener("input", () => setBalance(els.balanceSliderResults.value));
   els.shareTripButton.addEventListener("click", shareCurrentTrip);
-  els.downloadReportButton.addEventListener("click", downloadHtmlReport);
+  els.downloadReportButton.addEventListener("click", () => exportReport(false));
   els.settingsButton.addEventListener("click", () => openSettingsModal());
   els.closeSettingsButton.addEventListener("click", () => els.settingsModal.close());
   els.settingsModal.addEventListener("click", (event) => {
@@ -398,10 +398,7 @@ async function init() {
       event.clientY >= rect.top && event.clientY <= rect.bottom;
     if (!insidePanel) els.settingsModal.close();
   });
-  els.printButton.addEventListener("click", () => {
-    renderReport();
-    window.print();
-  });
+  els.printButton.addEventListener("click", () => exportReport(true));
   els.saveTripButton.addEventListener("click", saveCurrentTrip);
   els.loadTripButton.addEventListener("click", () => loadSelectedTrip());
   els.deleteTripButton.addEventListener("click", deleteSelectedTrip);
@@ -423,7 +420,9 @@ async function init() {
   els.previewBirdingRouteButton.addEventListener("click", previewBestBirdingRoute);
   els.pinBirdingRouteButton.addEventListener("click", pinBestBirdingRoute);
   els.compareBirdingRouteButton.addEventListener("click", compareBestBirdingRoute);
-  window.addEventListener("beforeprint", renderReport);
+  window.addEventListener("beforeprint", () => {
+    if (!exportingReport) renderReport();
+  });
   els.closeDetails.addEventListener("click", () => {
     els.detailsPanel.hidden = true;
     state.selectedId = null;
@@ -4585,7 +4584,7 @@ function setBusy(isBusy) {
       control.disabled = true;
       return;
     }
-    control.disabled = isBusy;
+    control.disabled = isBusy || (control === els.downloadReportButton && exportingReport);
   });
   if (!isBusy) {
     updateSavedTripControls();
@@ -8159,101 +8158,53 @@ function reportRoutePoints(stops) {
   return points;
 }
 
-function buildReportMapMarkup(isArea, orderedStops, ranked = false) {
-  const width = 900;
-  const height = 360;
-  const routeCoordinates = !isArea
-    ? (!ranked && state.itinerary?.status === "ready" ? state.itinerary.route?.geometry?.coordinates : state.route?.geometry?.coordinates) || []
-    : [];
-  const mapStops = orderedStops.length ? orderedStops : state.results;
-  const stopPins = mapStops.map((candidate, index) => ({
-    lat: candidate.lat,
-    lng: candidate.lng,
-    label: String(index + 1),
-    name: candidate.name
-  }));
-  const endpointPins = [
-    state.origin ? { ...state.origin, label: isArea ? "C" : "S", name: isArea ? "Search center" : "Start" } : null,
-    !isArea && state.destination ? { ...state.destination, label: "E", name: "End" } : null
+// Ranked maps show every result along the plain route so the offline plan can
+// hide lower-ranked pins. Pins are laid out in rank order, so hiding later
+// ranks leaves earlier badges where they are.
+function reportMapLayout(stops = null, ranked = false) {
+  const isArea = state.params.mode === "area";
+  if (!isArea && state.params.mode !== "route") return null;
+  stops ??= reportOrderedStops(isArea);
+  const route = !ranked && state.itinerary?.status === "ready" ? state.itinerary.route : state.route;
+  const coordinates = isArea ? [] : route?.geometry?.coordinates || [];
+  const center = isArea ? state.areaCenter : null;
+  const pins = [
+    center ? { ...center, label: "C", name: "Search center" } : null,
+    !isArea && state.origin ? { ...state.origin, label: "S", name: "Start" } : null,
+    !isArea && state.destination ? { ...state.destination, label: "E", name: "End" } : null,
+    ...(stops.length ? stops : state.results).map(({ lat, lng, name }, index) => ({
+      lat, lng, name, label: String(index + 1), stop: true
+    }))
   ].filter(Boolean);
-  // The search radius in degrees at the area center, so the drawn radius
-  // matches the stops' projection instead of being a fixed pixel size.
-  const radiusKm = Number(state.params?.radiusKm);
-  const radiusDegrees = isArea && state.areaCenter && radiusKm > 0
-    ? {
-      lat: radiusKm / 111.32,
-      lng: radiusKm / (111.32 * Math.max(Math.cos(state.areaCenter.lat * Math.PI / 180), 0.01))
-    }
-    : null;
-  const radiusExtents = radiusDegrees
-    ? [
-      { lat: state.areaCenter.lat + radiusDegrees.lat, lng: state.areaCenter.lng + radiusDegrees.lng },
-      { lat: state.areaCenter.lat - radiusDegrees.lat, lng: state.areaCenter.lng - radiusDegrees.lng }
-    ]
-    : [];
-  const allPoints = [
-    ...routeCoordinates.map(([lng, lat]) => ({ lat, lng })),
-    ...stopPins,
-    ...endpointPins,
-    ...radiusExtents
-  ].filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lng));
+  return window.BirdtripReportMap?.layout({
+    pins, center, radiusKm: Number(state.params.radiusKm),
+    route: coordinates.map(([lng, lat]) => ({ lat, lng }))
+  });
+}
 
-  if (!allPoints.length) {
+// Each map's layout is pushed onto `maps` so an export can add a background
+// map to the matching SVG (data-map is its index).
+function buildReportMapMarkup(isArea, orderedStops, maps = [], ranked = false) {
+  const map = reportMapLayout(orderedStops, ranked);
+  if (!map) return "<p>Map unavailable. Use the coordinates listed below.</p>";
+  maps.push(map);
+  const { width, height, circle, route, markers } = map;
+  const rank = pin => ranked && pin.stop ? ` data-rank="${pin.label}"` : "";
+  const routePath = route.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const leaders = markers.filter(pin => pin.moved && pin.badge).map((pin) => `
+    <g class="report-map-leader"${rank(pin)}>
+      <line x1="${pin.x}" y1="${pin.y}" x2="${pin.badge.x}" y2="${pin.badge.y}" stroke="white" stroke-width="4"/>
+      <line x1="${pin.x}" y1="${pin.y}" x2="${pin.badge.x}" y2="${pin.badge.y}" stroke="#13483d" stroke-width="1.8"/>
+      <circle cx="${pin.x}" cy="${pin.y}" r="4" fill="#13483d" stroke="white" stroke-width="1.5"/>
+    </g>`).join("");
+  const badges = markers.map(pin => {
+    const badge = pin.badge || pin;
     return `
-      <section class="report-map-card">
-        <h2>Offline map</h2>
-        <p>No coordinates were available for a schematic map.</p>
-      </section>`;
-  }
-
-  let minLat = Math.min(...allPoints.map((point) => point.lat));
-  let maxLat = Math.max(...allPoints.map((point) => point.lat));
-  let minLng = Math.min(...allPoints.map((point) => point.lng));
-  let maxLng = Math.max(...allPoints.map((point) => point.lng));
-  if (minLat === maxLat) {
-    minLat -= 0.05;
-    maxLat += 0.05;
-  }
-  if (minLng === maxLng) {
-    minLng -= 0.05;
-    maxLng += 0.05;
-  }
-
-  const pad = 34;
-  const project = (point) => {
-    const x = pad + ((point.lng - minLng) / (maxLng - minLng)) * (width - pad * 2);
-    const y = pad + ((maxLat - point.lat) / (maxLat - minLat)) * (height - pad * 2);
-    return { x, y };
-  };
-  const routePath = routeCoordinates
-    .map(([lng, lat]) => project({ lat, lng }))
-    .map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`)
-    .join(" ");
-  const centerPoint = isArea && state.areaCenter ? project(state.areaCenter) : null;
-  const radiusEllipse = centerPoint && radiusDegrees
-    ? {
-      rx: (radiusDegrees.lng / (maxLng - minLng)) * (width - pad * 2),
-      ry: (radiusDegrees.lat / (maxLat - minLat)) * (height - pad * 2)
-    }
-    : null;
-  const stopMarkers = stopPins.map((pin) => {
-    const point = project(pin);
-    return `
-      <g class="report-map-stop"${ranked ? ` data-rank="${pin.label}"` : ""}>
-        ${ranked ? `<line x1="${point.x.toFixed(1)}" y1="${point.y.toFixed(1)}" x2="${point.x.toFixed(1)}" y2="${point.y.toFixed(1)}" stroke="#065f46"></line>` : ""}
-        <circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="12"></circle>
-        <text x="${point.x.toFixed(1)}" y="${(point.y + 4).toFixed(1)}">${escapeHtml(pin.label)}</text>
-        <title>${escapeHtml(pin.label)}. ${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
-      </g>`;
-  }).join("");
-  const endpointMarkers = endpointPins.map((pin) => {
-    const point = project(pin);
-    return `
-      <g class="report-map-endpoint">
-        <rect x="${(point.x - 11).toFixed(1)}" y="${(point.y - 11).toFixed(1)}" width="22" height="22" rx="5"></rect>
-        <text x="${point.x.toFixed(1)}" y="${(point.y + 4).toFixed(1)}">${escapeHtml(pin.label)}</text>
-        <title>${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
-      </g>`;
+    <g class="report-map-${pin.stop ? "stop" : "endpoint"}"${rank(pin)} transform="translate(${badge.x.toFixed(1)} ${badge.y.toFixed(1)})">
+      <title>${pin.stop ? pin.label + ". " : ""}${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
+      ${pin.stop ? '<circle r="14"/>' : '<rect x="-13" y="-13" width="26" height="26" rx="5"/>'}
+      <text y="5">${pin.label}</text>
+    </g>`;
   }).join("");
 
   return `
@@ -8263,14 +8214,17 @@ function buildReportMapMarkup(isArea, orderedStops, ranked = false) {
         ${ranked && !isArea ? '<a id="planDirections" hidden>Directions via selected stops</a>' : ""}
         ${!ranked && !isArea ? reportDirectionsLink(reportRoutePoints(orderedStops), "Full route directions") : ""}
       </div>
-      <svg class="report-map" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(isArea ? "Schematic area map" : "Schematic route map")}">
-        <rect class="report-map-bg" x="0" y="0" width="${width}" height="${height}"></rect>
-        ${radiusEllipse ? `<ellipse class="report-map-radius" cx="${centerPoint.x.toFixed(1)}" cy="${centerPoint.y.toFixed(1)}" rx="${radiusEllipse.rx.toFixed(1)}" ry="${radiusEllipse.ry.toFixed(1)}"></ellipse>` : ""}
-        ${routePath ? `<polyline class="report-map-route" points="${routePath}"></polyline>` : ""}
-        ${endpointMarkers}
-        ${stopMarkers}
+      <svg class="report-map" data-map="${maps.length - 1}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${isArea ? "Search area" : "Route"} and numbered stops">
+        <rect class="report-map-bg" width="${width}" height="${height}"></rect>
+        ${circle ? `<circle class="report-map-radius" cx="${circle.x}" cy="${circle.y}" r="${circle.r}"/>` : ""}
+        ${routePath ? `<polyline class="report-map-route" points="${routePath}"/>` : ""}
+        ${leaders}
+        ${badges}
       </svg>
-      <p class="report-note">This schematic map is embedded in the packet for offline use. OpenStreetMap, Google Maps, and eBird links require signal when opened.</p>
+      <p class="report-note">${isArea ? "C marks the search center. The dashed circle shows the search radius." : "S marks the start and E marks the end."}
+        ${leaders ? "Lines connect offset numbers or letters to their locations." : ""}
+        <span class="map-credit">Location diagram only. The background map is unavailable.</span>
+      </p>
     </section>`;
 }
 
@@ -8373,7 +8327,7 @@ function targetDisplayName(target, matches) {
 
 function buildFallbackNotesBlock(isArea, orderedStops) {
   const notes = [
-    "Coordinates, stop order, species lists, and the schematic map are saved in this packet for no-signal use.",
+    "Coordinates, stop order, species lists, and the map are saved in this packet for no-signal use.",
     "External map, directions, and eBird links are included for reconnecting later; if they do not load, navigate by the listed coordinates.",
     "Recent sightings are a planning snapshot. Check access signs, closures, daylight, weather, and safety before birding a stop."
   ];
@@ -8400,7 +8354,8 @@ function renderReport() {
   els.report.innerHTML = buildReportMarkup();
 }
 
-function buildReportMarkup(standalone = false) {
+// `maps` collects the layout of each map in the markup, in data-map order.
+function buildReportMarkup(standalone = false, maps = []) {
   const interactive = standalone && state.results.length > 1;
   const p = state.params;
   if (p.mode === "find") return finderView(true).html;
@@ -8491,13 +8446,14 @@ function buildReportMarkup(standalone = false) {
 
   let itinerary = "";
   if (!interactive || (!isArea && orderedStops.length)) {
-    itinerary = buildReportMapMarkup(isArea, orderedStops) + buildStopOrderBlock(isArea, orderedStops);
+    itinerary = buildReportMapMarkup(isArea, orderedStops, maps) + buildStopOrderBlock(isArea, orderedStops);
     if (interactive) itinerary = `<details><summary>Original pinned itinerary (${orderedStops.length})</summary>${itinerary}</details>`;
   }
+  const plan = interactive ? buildReportPlan(isArea, maps) : "";
   return `
     <h1>Birdtrip ${isArea ? "Area" : "Trip"} Report</h1>
     <p class="report-sub">${escapeHtml(state.routeName || "")} · Generated ${escapeHtml(generated)}</p>
-    ${interactive ? buildReportPlan(isArea) : ""}
+    ${plan}
     ${paramsBlock}
     ${summaryBlock}
     ${itinerary}
@@ -8571,19 +8527,73 @@ function buildSpeciesReportMarkup() {
   `;
 }
 
-function downloadHtmlReport() {
+async function embedMap(report, map, index = 0) {
+  const card = report.querySelector(`svg[data-map="${index}"]`).closest(".report-map-card");
+  const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+  image.setAttribute("width", map.width);
+  image.setAttribute("height", map.height);
+  image.setAttribute("href", await window.BirdtripReportMap.basemap(map));
+  await image.decode?.();
+  card.querySelector(".report-map-bg").after(image);
+  card.querySelector(".map-credit").innerHTML = `
+    <a href="https://openfreemap.org/">OpenFreeMap</a>
+    © <a href="https://openmaptiles.org/">OpenMapTiles</a>
+    © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>`;
+}
+
+let exportingReport = false;
+
+async function exportReport(print) {
+  if (exportingReport) return;
   if (!hasReportableSearch()) {
-    setStatus("Nothing to export", `Run a ${reportModeNoun()} search before downloading a report.`);
+    setStatus("Nothing to export", `Run a ${reportModeNoun()} search before exporting a report.`);
     return;
   }
 
-  renderReport();
-  const documentHtml = buildStandaloneReportDocument(buildReportMarkup(true));
-  downloadBlob(documentHtml, "text/html;charset=utf-8", reportFileName());
-  setStatus("Report downloaded", "Saved a standalone HTML trip report for offline reference.");
+  // Freeze the report before fetching tiles. A later search or a changed
+  // itinerary must never put one trip's markers on another trip's map.
+  // Printing uses the static report; the download gets the offline stop plan.
+  const params = state.params;
+  const maps = [];
+  const report = document.createElement("div");
+  report.innerHTML = buildReportMarkup(!print, maps);
+  const fileName = reportFileName();
+  const title = reportTitle();
+  let mapUnavailable = false;
+  exportingReport = true;
+  els.downloadReportButton.disabled = els.printButton.disabled = true;
+  try {
+    if (maps.length) {
+      setStatus("Preparing offline map", "Saving roads, water, and place names with your stops.");
+      for (const [index, map] of maps.entries()) {
+        try {
+          await embedMap(report, map, index);
+        } catch (error) {
+          mapUnavailable = true;
+          console.warn("Exporting the stop diagram without a background map", error);
+        }
+      }
+    }
+    if (print) {
+      els.report.replaceChildren(...report.childNodes);
+      window.print();
+    } else {
+      downloadBlob(buildStandaloneReportDocument(report.innerHTML, title), "text/html;charset=utf-8", fileName);
+    }
+    if (state.params === params && !state.searchInFlight) {
+      setStatus(print ? "Report ready" : "Report downloaded",
+        mapUnavailable
+          ? "The background map was unavailable. The report includes a stop diagram."
+          : "Your report is ready for offline reference.");
+    }
+  } finally {
+    exportingReport = false;
+    els.downloadReportButton.disabled = state.searchInFlight;
+    els.printButton.disabled = false;
+  }
 }
 
-function buildReportPlan(isArea) {
+function buildReportPlan(isArea, maps = []) {
   // Include only the routing inputs needed offline, never the search credentials.
   const point = (place) => place && ({ lat: place.lat, lng: place.lng });
   const route = isArea ? null : {
@@ -8623,7 +8633,7 @@ function buildReportPlan(isArea) {
         <p id="planPick" class="report-note" hidden>Top pick · <a></a></p>
         <p id="planEmpty" hidden>No stop fits this driving budget. Increase the limit or clear it to see more.</p>
       </div>
-      ${buildReportMapMarkup(isArea, state.results, true)}
+      ${buildReportMapMarkup(isArea, state.results, maps, true)}
       <div id="planOrder">${buildStopOrderBlock(isArea, state.results, true)}</div>
     </section>`;
 }
@@ -8645,40 +8655,8 @@ function initReportPlan(directions) {
     return hours + "h" + (rest ? " " + rest + "m" : "");
   }
 
-  // Give nearby pins room for their numbers on narrow screens. Place them in
-  // rank order so adding a lower-ranked stop leaves earlier pins in place.
-  const map = plan.querySelector("svg");
-  function layoutPins() {
-    if (!map) return;
-    const { width, height } = map.viewBox.baseVal;
-    const scale = Math.min(2, Math.max(1, width / map.clientWidth));
-    const gap = 28 * scale;
-    const placed = Array.from(map.querySelectorAll(".report-map-endpoint text"), label => ({
-      x: Number(label.getAttribute("x")), y: Number(label.getAttribute("y")) - 4
-    }));
-    for (const pin of map.querySelectorAll(".report-map-stop:not([hidden])")) {
-      const leader = pin.querySelector("line");
-      if (!leader) continue;
-      const circle = pin.querySelector("circle");
-      const x = circle.cx.baseVal.value;
-      const y = circle.cy.baseVal.value;
-      let dx = 0;
-      let dy = 0;
-      // Search outward in a spiral, keeping labels inside the frame.
-      for (let i = 0; i < 360; i++) {
-        const radius = gap * Math.sqrt(i) / 3;
-        dx = radius * Math.cos(i * 2.4);
-        dy = radius * Math.sin(i * 2.4);
-        if (Math.min(x + dx, width - x - dx, y + dy, height - y - dy) < gap / 2) continue;
-        if (placed.every(p => Math.hypot(p.x - x - dx, p.y - y - dy) >= gap)) break;
-      }
-      placed.push({ x: x + dx, y: y + dy });
-      pin.setAttribute("transform", `translate(${x + dx} ${y + dy}) scale(${scale}) translate(${-x} ${-y})`);
-      leader.setAttribute("x2", x - dx / scale);
-      leader.setAttribute("y2", y - dy / scale);
-    }
-  }
-
+  // Map badges are laid out ahead of time in rank order, so hiding
+  // lower-ranked stops leaves earlier badges and their leader lines in place.
   function update() {
     const limit = budget && Number.isFinite(budget.valueAsNumber) ? Math.max(0, budget.valueAsNumber) : Infinity;
     const selected = new Set();
@@ -8695,7 +8673,6 @@ function initReportPlan(directions) {
     for (const message of document.querySelectorAll(".no-target-match")) {
       message.hidden = Boolean(message.parentElement.querySelector("[data-rank]:not([hidden])"));
     }
-    layoutPins();
     const n = selected.size;
     const first = plan.querySelector("#planOrder li:not([hidden]) b a");
     const pick = plan.querySelector("#planPick");
@@ -8717,16 +8694,18 @@ function initReportPlan(directions) {
   }
 
   plan.addEventListener("input", update);
-  window.addEventListener("resize", layoutPins);
   update();
   plan.querySelector(".plan-controls").hidden = false;
 }
 
-function buildStandaloneReportDocument(reportMarkup) {
+function reportTitle() {
   const mode = state.params?.mode;
-  const title = state.routeName
+  return state.routeName
     ? `Birdtrip - ${state.routeName}`
     : `Birdtrip ${mode === "area" ? "Area" : mode === "species" ? "Species" : "Trip"} Report`;
+}
+
+function buildStandaloneReportDocument(reportMarkup, title = reportTitle()) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8864,7 +8843,7 @@ a {
 }
 
 .report .report-map-radius {
-  fill: rgba(59, 130, 246, 0.11);
+  fill: none;
   stroke: #3b82f6;
   stroke-dasharray: 7 6;
   stroke-width: 2;
@@ -8893,7 +8872,7 @@ a {
 .report .report-map-stop text,
 .report .report-map-endpoint text {
   fill: white;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 900;
   text-anchor: middle;
 }

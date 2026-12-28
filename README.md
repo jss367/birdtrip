@@ -63,6 +63,12 @@ npm start
 
 For local experimentation, `GOOGLE_MAPS_API_KEY=...` can be used as a single key for both browser and server requests. Production deployments should use restricted keys.
 
+### Offline maps
+
+Use **Download HTML** or Birdtrip’s print button after a route or area search. While connected, the browser requests [OpenFreeMap](https://openfreemap.org/) tiles for the displayed region and embeds a static map in the report. The tile requests include the map region. Birdtrip draws the route and stops locally. The saved HTML opens offline, including its numbered stops and place names. Directions links still need a connection.
+
+If the background map cannot load, Birdtrip saves a labeled stop diagram and coordinates. The browser’s own print shortcut also uses the diagram. After editing the map renderer, run `npm run build:map` to rebuild the browser bundle. Installation runs this step automatically.
+
 ## Bird Data
 
 Live bird data uses the eBird API. Either:
