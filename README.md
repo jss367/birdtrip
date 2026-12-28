@@ -16,7 +16,7 @@ Choose **Find this bird**, enter a starting point and species, and set the date,
 
 Birdtrip compares up to five locations, allowing at least 20 minutes to watch and estimating both drives. It uses recent eBird counts, a small sample of complete checklists where available, local daylight and, for some coastal shorebirds, nearby NOAA tide predictions. Expand a checklist summary to see the dates and counts behind it. A reporting frequency from a few visits cannot predict your chance of seeing the bird.
 
-The planner skips personal eBird pins and sites whose names indicate access restrictions. Verify entry, hours and parking before leaving. Use **Species** to see the wider sightings map. Saved trips preserve the original results. Shared links rerun the search for the chosen date.
+The planner skips personal eBird pins and sites whose names indicate access restrictions. Verify entry, hours and parking before leaving. Use **Species** to see the wider sightings map. Saved trips preserve the original results. Use **Share search** to rerun the search for the chosen date or **Share report** to keep the current recommendations.
 
 ## Run
 
@@ -62,6 +62,14 @@ npm start
 ```
 
 For local experimentation, `GOOGLE_MAPS_API_KEY=...` can be used as a single key for both browser and server requests. Production deployments should use restricted keys.
+
+### Share a report
+
+After a search, choose **Share report** and **Preview** to check what others will see. Choose **Copy link** to paste the link into a message, or use **Share…** on supported devices. Anyone with the link can open the map and recommendations without an account or an eBird token. Use the slider to pick top stops or check individual stops and adjust birding time. For routes, set **Extra driving (min)** to skip stops that exceed the remaining budget. Changes stay in the current view. Estimated detours add individual drives, so shared roads and traffic can change the total.
+
+The link reveals locations, including the start and destination, and the birds recommended from your list comparison. It omits your full uploaded lists, list names, account details and tokens. The viewer loads background tiles from OpenFreeMap for the region and keeps a stop diagram if those tiles fail.
+
+Short links expire after 90 days without a visit. When short links are unavailable, Birdtrip puts the compressed report in the link itself. If the report is too large, a messaging app cuts off the link, or your companion needs an offline copy, review and send the **Download HTML** file.
 
 ### Offline maps
 
