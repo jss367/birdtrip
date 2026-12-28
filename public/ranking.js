@@ -70,16 +70,18 @@
       };
     }
 
+    const startKm = totalKm * clamp(Number(options.startProgress), 0, 1);
+    const searchKm = totalKm - startKm;
     const maxSpacingKm = coverageFeasible ? 2 * (queryRadiusKm - corridorRadiusKm) : 0;
     const requiredSamples = coverageFeasible
-      ? Math.max(2, Math.ceil(totalKm / maxSpacingKm) + 1)
+      ? Math.max(2, Math.ceil(searchKm / maxSpacingKm) + 1)
       : Infinity;
     const sampleCount = coverageFeasible ? Math.min(maxSamples, requiredSamples) : maxSamples;
     const samples = [];
     let segmentIndex = 0;
 
     for (let index = 0; index < sampleCount; index += 1) {
-      const targetKm = sampleCount === 1 ? 0 : totalKm * index / (sampleCount - 1);
+      const targetKm = startKm + searchKm * index / (sampleCount - 1);
       while (
         segmentIndex < segments.length - 1
         && segments[segmentIndex].startKm + segments[segmentIndex].distanceKm < targetKm
@@ -149,9 +151,9 @@
     return createRouteIndex(coordinates).distanceTo(point);
   }
 
-  function filterHotspotsByCorridor(hotspots, routeIndex, corridorRadiusKm) {
+  function filterHotspotsByCorridor(hotspots, routeIndex, corridorRadiusKm, startProgress = 0) {
     const radiusKm = Math.max(0, Number(corridorRadiusKm) || 0);
-    if (!routeIndex || typeof routeIndex.distanceTo !== "function") return [];
+    if (!routeIndex || typeof routeIndex.distanceTo !== "function" || startProgress >= 1) return [];
     return Array.from(hotspots || [])
       .filter((hotspot) => (
         hotspot?.locId
@@ -163,10 +165,13 @@
         return {
           ...hotspot,
           routeDistanceKm: routeMatch.distanceKm,
-          routeProgress: routeMatch.progress
+          // Keep full-trip progress for arrival times and drive order. Spread
+          // the limited hotspot checks over just the searchable stretch.
+          routeProgress: routeMatch.progress,
+          searchProgress: (routeMatch.progress - startProgress) / (1 - startProgress)
         };
       })
-      .filter((hotspot) => hotspot.routeDistanceKm <= radiusKm);
+      .filter((hotspot) => hotspot.routeDistanceKm <= radiusKm && hotspot.routeProgress >= startProgress);
   }
 
   function backfillRouteMetrics(candidates, coordinates) {

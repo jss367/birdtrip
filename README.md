@@ -4,6 +4,12 @@ A route-first birding planner for [birdtrip.org](https://birdtrip.org). Birdtrip
 
 Setting an optional departure time estimates when you would reach each stop and flags time-of-day mismatches — for example, arriving at a marsh at 2 PM when it is best at dawn. Sunrise and sunset are computed locally from the stop's coordinates; no extra API is needed. Ranked results can also be reordered into drive order.
 
+## Skip the beginning of a drive
+
+In **Route**, set **Skip first** to the number of miles you want to drive before looking for stops, then choose **Find Stops**. For example, enter **20** to start searching at mile 20. Set it to **0** to search the whole drive.
+
+Birdtrip uses the nearest point on the direct route to decide which stops qualify. It uses the remaining stretch for hotspot checks and keeps the full drive for detour and arrival estimates. Saved routes and shared links remember the setting.
+
 ## Plan stops in a downloaded report
 
 Choose **Download HTML** after a Route or Area search. Open the file in a browser and drag the slider to keep the highest-ranked stops. The map, target matches and stop details update offline. Change **Birding per stop** to adjust the total time spent watching birds. At 60 minutes per stop, eight stops add up to eight hours of birding, plus travel.
