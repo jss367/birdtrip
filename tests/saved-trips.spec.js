@@ -38,11 +38,12 @@ test("restored trips keep stored scores and an inert slider", async ({ page }) =
   // The locked ranking holds, but lifer metadata must track the imported
   // list: City Park Alpha is fully seen while every other stop's recent
   // species are all unseen.
-  await expect(page.locator('.stop-card:has-text("City Park Gamma") .chip-lifer')).toHaveText("75 not on your list");
+  await expect(page.locator('.stop-card:has-text("City Park Gamma") .chip-lifer')).toHaveText("75 new for life-list");
   await expect(page.locator('.stop-card:has-text("City Park Alpha") .chip-lifer')).toHaveCount(0);
   // Clearing the list must drop the metadata again without reordering.
   await page.click("#settingsButton");
-  await page.click("#clearLifeListButton");
+  page.once("dialog", dialog => dialog.accept());
+  await page.click(".delete-list");
   await page.keyboard.press("Escape");
   await expect(page.locator(".stop-card .chip-lifer")).toHaveCount(0);
   expect(await visibleOrder(page)).toEqual(orderBefore);

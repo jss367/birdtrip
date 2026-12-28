@@ -168,6 +168,18 @@
           <small class="field-hint">Local time at your starting point. Allow at least 20 minutes to bird plus the drive both ways.</small>
         </section>
 
+        <section class="form-group" id="comparisonListGroup">
+          <div class="list-heading">
+            <label for="comparisonList">Compare against</label>
+            <button type="button" id="manageLists">My lists</button>
+          </div>
+          <select id="comparisonList"><option value="">None</option></select>
+          <label id="missingOnlyField" class="check-line" hidden>
+            <input type="checkbox" id="missingOnly">
+            <span>Only show stops with species missing from this list</span>
+          </label>
+        </section>
+
         <section class="form-group" id="targetGroup">
           <div class="group-label">
             <i data-lucide="feather"></i>
@@ -510,19 +522,19 @@
     </div>
     <div class="life-list-import">
       <div>
-        <span>Life list</span>
-        <small id="lifeListStatus" class="field-hint">Import an eBird or iNaturalist CSV to highlight recently reported species not on your list.</small>
+        <span>My lists</span>
+        <small class="field-hint">Import an eBird or iNaturalist CSV or TSV, or a text file with one species per line.</small>
       </div>
-      <div class="file-actions">
-        <label class="file-button">
-          <input id="lifeListInput" name="lifeListInput" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values">
-          <i data-lucide="upload"></i>
-          Import
-        </label>
-        <button type="button" id="clearLifeListButton" title="Clear imported life list" aria-label="Clear imported life list">
-          <i data-lucide="trash-2"></i>
-        </button>
-      </div>
+      <div id="birdLists"></div>
+      <label>
+        <span>New list name</span>
+        <input id="newListName" maxlength="80" placeholder="Defaults to the file name">
+      </label>
+      <label class="file-button">
+        <input id="lifeListInput" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values">
+        <i data-lucide="upload"></i> Import new list
+      </label>
+      <small id="lifeListStatus" role="status" class="field-hint"></small>
     </div>
     <label>
       <span>Personal eBird API token</span>
@@ -592,6 +604,7 @@
   <script defer src="./finder-view.js"></script>
   <script defer src="./auth.js"></script>
   <script defer src="./navigation-export.js"></script>
+  <script defer src="./bird-lists.js"></script>
   <script defer src="./app.js"></script>
 
 </body>

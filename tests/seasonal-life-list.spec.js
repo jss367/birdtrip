@@ -90,7 +90,7 @@ test("without a life list the page points to the planner import", async ({ page 
   await expect(seasonCard(page, "Winter").locator(".seasonal-species")).toHaveCount(3);
   await expect(page.locator("#unseenOnlyToggle")).toBeHidden();
   await expect(page.locator(".chip-lifer")).toHaveCount(0);
-  await expect(page.locator(".seasonal-life-list-note")).toContainText("Import your life list in the Trip Planner");
+  await expect(page.locator(".seasonal-life-list-note")).toContainText("Select or import a list in the Trip Planner");
   await expect(page.locator(".seasonal-life-list-note a")).toHaveAttribute("href", "./");
 });
 
@@ -114,4 +114,25 @@ test("importing a life list in another tab updates the open page", async ({ page
 
   await expect(page.locator("#unseenOnlyToggle")).toBeVisible();
   await expect(seasonCard(page, "Winter").locator(".chip-lifer")).toHaveCount(1);
+});
+
+test("Seasons follows the planner's named list and None without mixing lists", async ({ page }) => {
+  await stubSeasonalApis(page);
+  await page.goto("/seasonal.html?q=Ramona");
+  await expect(seasonCard(page, "Winter")).toBeVisible();
+  const lists = [
+    { id: "1", name: "Life List", species: ["whcspa"] },
+    { id: "2", name: "Photos <2026>", species: ["yerwar", "rcki"] }
+  ];
+  await page.evaluate(lists => localStorage.setItem("routeBirdingPrefs",
+    JSON.stringify({ lifeList: { lists, activeId: "2" } })), lists);
+  await page.reload();
+  await expect(page.locator("#unseenOnlyToggle")).toContainText("Photos <2026>");
+  await page.check("#unseenOnly");
+  await expect(seasonCard(page, "Winter").locator("h4")).toHaveText("White-crowned Sparrow");
+  await page.evaluate(lists => localStorage.setItem("routeBirdingPrefs",
+    JSON.stringify({ lifeList: { lists, activeId: "" } })), lists);
+  await page.reload();
+  await expect(page.locator("#unseenOnlyToggle")).toBeHidden();
+  await expect(seasonCard(page, "Winter").locator("h4")).toHaveCount(3);
 });

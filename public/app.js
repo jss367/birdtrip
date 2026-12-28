@@ -41,13 +41,8 @@ const state = {
   provider: "osm",
   userSelectedProvider: false,
   ebirdModalPrompted: false,
-  lifeList: {
-    source: "",
-    fileName: "",
-    importedAt: "",
-    species: new Set(),
-    displayNames: []
-  },
+  birdLists: window.BirdLists.read(),
+  lifeList: { species: new Set(), displayNames: [] },
   config: {
     defaultMapProvider: "osm",
     ebirdConfigured: null,
@@ -138,7 +133,11 @@ const els = {
   targetRows: document.querySelector("#targetRows"),
   lifeListInput: document.querySelector("#lifeListInput"),
   lifeListStatus: document.querySelector("#lifeListStatus"),
-  clearLifeListButton: document.querySelector("#clearLifeListButton"),
+  comparisonList: document.querySelector("#comparisonList"),
+  missingOnly: document.querySelector("#missingOnly"),
+  missingOnlyField: document.querySelector("#missingOnlyField"),
+  newListName: document.querySelector("#newListName"),
+  birdLists: document.querySelector("#birdLists"),
   originError: document.querySelector("#originError"),
   destinationError: document.querySelector("#destinationError"),
   warningPanel: document.querySelector("#warningPanel"),
@@ -366,7 +365,17 @@ async function init() {
     setMapProvider(providerFromInput());
   });
   els.lifeListInput.addEventListener("change", handleLifeListFile);
-  els.clearLifeListButton.addEventListener("click", clearLifeList);
+  document.querySelector("#manageLists").addEventListener("click", () => {
+    openSettingsModal();
+    els.newListName.focus();
+  });
+  els.comparisonList.addEventListener("change", () => {
+    const activeId = els.comparisonList.value;
+    editBirdLists({ ...state.birdLists, activeId, missingOnly: Boolean(activeId && state.birdLists.missingOnly) });
+  });
+  els.missingOnly.addEventListener("change", () => {
+    editBirdLists({ ...state.birdLists, missingOnly: els.missingOnly.checked });
+  });
   els.maxDetour.addEventListener("input", () => {
     unlockSharedField("maxDetour");
     updateInputSummaries();
@@ -703,17 +712,7 @@ function restorePreferences() {
       // Session storage unavailable; the token remains page-scoped.
     }
   }
-  if (saved.lifeList && typeof saved.lifeList === "object") {
-    const species = Array.isArray(saved.lifeList.species) ? saved.lifeList.species : [];
-    const displayNames = Array.isArray(saved.lifeList.displayNames) ? saved.lifeList.displayNames : species;
-    state.lifeList = {
-      source: typeof saved.lifeList.source === "string" ? saved.lifeList.source : "",
-      fileName: typeof saved.lifeList.fileName === "string" ? saved.lifeList.fileName : "",
-      importedAt: typeof saved.lifeList.importedAt === "string" ? saved.lifeList.importedAt : "",
-      species: new Set(species.map((name) => normalizeName(name)).filter(Boolean)),
-      displayNames: displayNames.map(String).filter(Boolean)
-    };
-  }
+  setBirdLists(window.BirdLists.read(saved.lifeList));
   lastDocumentProfile = buildProfilePatch();
   return saved;
 }
@@ -753,15 +752,7 @@ function savePreferences({ clearUserData = false } = {}) {
   const remember = els.rememberToken.checked;
   payload.rememberToken = remember;
   if (remember) payload.apiToken = els.apiToken.value;
-  if (state.lifeList.species.size) {
-    payload.lifeList = {
-      source: state.lifeList.source,
-      fileName: state.lifeList.fileName,
-      importedAt: state.lifeList.importedAt,
-      species: Array.from(state.lifeList.species),
-      displayNames: state.lifeList.displayNames
-    };
-  }
+  if (state.birdLists.lists.length) payload.lifeList = state.birdLists;
   // Shared storage can change underneath an idle/restoring tab. Only this
   // document's previous form snapshot identifies which columns it edited.
   const currentDocumentProfile = buildProfilePatch();
@@ -778,9 +769,8 @@ function savePreferences({ clearUserData = false } = {}) {
   } catch {
     latestCacheWriteSucceeded = false;
     if (payload.lifeList) {
-      delete payload.lifeList;
-      try { localStorage.setItem("routeBirdingPrefs", JSON.stringify(payload)); } catch { /* cloud writes still queue */ }
-      addWarning("The imported life list could not be saved in this browser.");
+      // Leave the previous collection intact if the new one exceeds the quota.
+      addWarning("Your updated lists could not be saved in this browser.");
       renderWarnings();
     }
     // A blocked/full local cache must not prevent signed-in cloud persistence.
@@ -936,6 +926,17 @@ function readDirtyPreferenceKeys() {
   return keys;
 }
 
+function matchesPendingValue(column, stored, current) {
+  if (stored === stableStringify(current)) return true;
+  if (column !== "life_list" || !stored) return false;
+  // Pending edits made before named lists used the old single-list format.
+  try {
+    const prior = JSON.parse(stored);
+    return Array.isArray(prior?.species)
+      && stableStringify(window.BirdLists.read(prior)) === stableStringify(current);
+  } catch { return false; }
+}
+
 function readDirtyProfileColumns() {
   const columns = new Set(memoryDirtyColumns.keys());
   const full = buildPendingProfileSnapshot();
@@ -951,7 +952,7 @@ function readDirtyProfileColumns() {
         // Another tab may have replaced the whole browser cache with stale
         // values. Its snapshot cannot claim an unmatched pending value.
         if (column === "preferences" ? matchingDirtyPreferenceKeys(record, full).length > 0
-          : !record?.values || record.values[column] === stableStringify(full[column])) columns.add(column);
+          : !record?.values || matchesPendingValue(column, record.values[column], full[column])) columns.add(column);
       }
     }
   } catch { /* storage unavailable */ }
@@ -1165,8 +1166,11 @@ function stableStringify(value) {
 }
 
 function normalizeProfileColumns(profile) {
+  // Compare migrated lists in the same shape so an unrelated edit won't
+  // rewrite an older account's list.
+  const collection = window.BirdLists.read(profile.life_list);
   return {
-    life_list: (profile.life_list && typeof profile.life_list === "object") ? profile.life_list : {},
+    life_list: collection.lists.length ? collection : {},
     targets: typeof profile.targets === "string" ? profile.targets : "",
     ebird_token: typeof profile.ebird_token === "string" && profile.ebird_token.length
       ? profile.ebird_token : null,
@@ -1177,7 +1181,6 @@ function normalizeProfileColumns(profile) {
 }
 
 function buildProfilePatch() {
-  const lifeListEmpty = state.lifeList.species.size === 0;
   // Fields a shared link populated (sharedFieldLocks) are display-only until
   // the user explicitly edits or adopts them: carry the account's last synced
   // value through instead of the live form value, so an unrelated later save
@@ -1185,13 +1188,7 @@ function buildProfilePatch() {
   // the recipient's account.
   const synced = lastSyncedProfile || {};
   return {
-    life_list: lifeListEmpty ? {} : {
-      source: state.lifeList.source,
-      fileName: state.lifeList.fileName,
-      importedAt: state.lifeList.importedAt,
-      species: Array.from(state.lifeList.species),
-      displayNames: state.lifeList.displayNames
-    },
+    life_list: state.birdLists.lists.length ? state.birdLists : {},
     targets: sharedFieldLocks.has("targets")
       ? (typeof synced.targets === "string" ? synced.targets : "")
       : (els.targets.value || ""),
@@ -1457,16 +1454,11 @@ function clearStateOnSignOut() {
 // either), and clearing them would leave already-rendered shared results
 // inconsistent with the inputs.
 function wipeLocalUserData() {
-  state.lifeList = {
-    source: "",
-    fileName: "",
-    importedAt: "",
-    species: new Set(),
-    displayNames: []
-  };
   if (!sharedFieldLocks.has("targets")) els.targets.value = "";
   els.apiToken.value = "";
   els.rememberToken.checked = false;
+  setBirdLists(window.BirdLists.read());
+  els.newListName.value = "";
   // Also drop the sessionStorage copy of the token, or reloading this tab
   // would restore the previous user's eBird credential on a shared browser.
   saveSessionApiToken();
@@ -1476,7 +1468,6 @@ function wipeLocalUserData() {
   } catch {
     // Storage unavailable; worst case the next sign-in runs the merge flow.
   }
-  updateLifeListStatus();
   updateInputSummaries();
   updateSetupStatus();
   // Persist the cleared state to localStorage immediately.
@@ -1518,7 +1509,7 @@ function handleInvoluntarySessionLoss(lostUserId) {
 const MERGE_OPTIONS_LIST_CONFLICT = [
   { value: "use-account", label: "Use account" },
   { value: "keep-local", label: "Use this browser" },
-  { value: "merge-union", label: "Merge (union)" }
+  { value: "keep-both", label: "Keep both sets of lists" }
 ];
 const MERGE_OPTIONS_SCALAR_CONFLICT = [
   { value: "use-account", label: "Use account" },
@@ -1671,12 +1662,10 @@ async function performMergeAndHydrate() {
     const decisions = {};
 
     // life_list
-    const localLLSize = state.lifeList.species.size;
-    const accountLLArr = (account.life_list && Array.isArray(account.life_list.species))
-      ? account.life_list.species : [];
-    const accountLLSize = accountLLArr.length;
-    const lifeListEqual = localLLSize === accountLLSize && localLLSize > 0
-      && accountLLArr.every((s) => state.lifeList.species.has(normalizeName(s)));
+    const remote = window.BirdLists.read(account.life_list);
+    const localLLSize = state.birdLists.lists.length;
+    const accountLLSize = remote.lists.length;
+    const lifeListEqual = stableStringify(state.birdLists) === stableStringify(remote);
     if (accountCanonical("life_list")) {
       decisions.lifeList = "use-account";
     } else if (!localLLSize && !accountLLSize) {
@@ -1692,7 +1681,7 @@ async function performMergeAndHydrate() {
     } else {
       conflicts.push({
         key: "lifeList",
-        label: `Life list (browser: ${localLLSize}, account: ${accountLLSize})`,
+        label: `Bird lists (browser: ${localLLSize}, account: ${accountLLSize})`,
         options: MERGE_OPTIONS_LIST_CONFLICT
       });
     }
@@ -1796,30 +1785,12 @@ async function performMergeAndHydrate() {
 function applyMergeDecisions(account, decisions) {
   // "use-account" applies the account column canonically, clears included:
   // for a clean column under an ownership tie an empty account value is a
-  // deletion made on another device and must empty the local copy too. The
-  // dialog choice and the one-sided-empty-local branches only reach here
-  // with a non-empty account value, where this equals applyAccountProfile.
+  // deletion made on another device and must empty the local copy too.
   // life_list
   if (decisions.lifeList === "use-account") {
     hydrateLifeListFromAccount(account);
-  } else if (decisions.lifeList === "merge-union") {
-    const accountSpecies = (account.life_list && Array.isArray(account.life_list.species))
-      ? account.life_list.species : [];
-    const accountDisplay = (account.life_list && Array.isArray(account.life_list.displayNames))
-      ? account.life_list.displayNames : [];
-    accountSpecies.map(normalizeName).filter(Boolean).forEach((s) => state.lifeList.species.add(s));
-    const seen = new Set(state.lifeList.displayNames.map((s) => s.toLowerCase()));
-    accountDisplay.map(String).forEach((name) => {
-      const key = name.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        state.lifeList.displayNames.push(name);
-      }
-    });
-    if (!state.lifeList.source && account.life_list && account.life_list.source) {
-      state.lifeList.source = account.life_list.source;
-    }
-    updateLifeListStatus();
+  } else if (decisions.lifeList === "keep-both") {
+    setBirdLists(window.BirdLists.combine(state.birdLists, window.BirdLists.read(account.life_list), createTripId));
   }
   // "keep-local" / "Use this browser" / "noop": leave local state alone.
 
@@ -1909,8 +1880,7 @@ function showMergeDialog(conflicts) {
 }
 
 // Applies the account as the canonical source of truth, including clears:
-// unlike applyAccountProfile (which only applies non-empty values during the
-// first-sign-in merge), an empty account field here empties the local one.
+// An empty account field here empties the local one.
 // The per-column helpers below are also what applyMergeDecisions uses for a
 // "use-account" decision, so a single column can be hydrated the same way.
 function hydrateFromAccount(account) {
@@ -1925,20 +1895,7 @@ function hydrateFromAccount(account) {
 }
 
 function hydrateLifeListFromAccount(account) {
-  const hasLifeList = account.life_list && typeof account.life_list === "object"
-    && Array.isArray(account.life_list.species) && account.life_list.species.length;
-  if (hasLifeList) {
-    applyAccountProfile(account, { lifeList: true });
-  } else {
-    state.lifeList = {
-      source: "",
-      fileName: "",
-      importedAt: "",
-      species: new Set(),
-      displayNames: []
-    };
-    updateLifeListStatus();
-  }
+  setBirdLists(window.BirdLists.read(account.life_list));
 }
 
 function hydrateTargetsFromAccount(account) {
@@ -1988,42 +1945,6 @@ function hydratePreferencesFromAccount(account) {
     if (transition) transitions.push(transition);
   }
   return Promise.all(transitions);
-}
-
-function applyAccountProfile(profile, which) {
-  if (which.lifeList && profile.life_list && typeof profile.life_list === "object"
-      && Array.isArray(profile.life_list.species) && profile.life_list.species.length) {
-    state.lifeList = {
-      source: typeof profile.life_list.source === "string" ? profile.life_list.source : "",
-      fileName: typeof profile.life_list.fileName === "string" ? profile.life_list.fileName : "",
-      importedAt: typeof profile.life_list.importedAt === "string" ? profile.life_list.importedAt : "",
-      species: new Set(profile.life_list.species.map(normalizeName).filter(Boolean)),
-      displayNames: (profile.life_list.displayNames || []).map(String).filter(Boolean)
-    };
-    updateLifeListStatus();
-  }
-
-  if (which.targets && typeof profile.targets === "string" && profile.targets.length
-      && !sharedFieldLocks.has("targets")) {
-    els.targets.value = profile.targets;
-  }
-
-  if (which.token && typeof profile.ebird_token === "string" && profile.ebird_token.length) {
-    els.apiToken.value = profile.ebird_token;
-    els.rememberToken.checked = true;
-    updateSetupStatus();
-  }
-
-  if (which.preferences && profile.preferences && typeof profile.preferences === "object") {
-    for (const field of ACCOUNT_PREF_FIELDS) {
-      const value = profile.preferences[field];
-      if (typeof value === "string" && value.length) {
-        applyPreferenceField(field, value);
-      }
-    }
-  }
-
-  updateInputSummaries();
 }
 
 // Map provider applied from the account during hydration/merge. The startup
@@ -2103,6 +2024,7 @@ function setSearchMode(mode, options = {}) {
   els.destination.required = !isAreaLike;
   els.maxDetourField.hidden = state.mode !== "route";
   els.balanceField.hidden = isSpecies;
+  document.querySelector("#comparisonListGroup").hidden = isSpecies;
   syncBalanceControls();
   els.maxDetour.disabled = isAreaLike;
   els.maxStops.disabled = isFinder;
@@ -2470,7 +2392,8 @@ function restoreTripState(trip) {
   // orderings — lock the balance control and keep the saved order. Display
   // scores are recomputed from scoreParts at the stored balance (already
   // applied by applyTripSettings) so they sit on the 0-100 scale.
-  state.candidatePool = [];
+  // Keep the unfiltered saved order so toggling a list is reversible.
+  state.candidatePool = state.results;
   state.balanceLocked = true;
   applyBalance(state.results);
   state.selectedId = savedState.selectedId || null;
@@ -2521,7 +2444,8 @@ function restoreTripState(trip) {
   if (state.params?.mode === "species" || (state.params?.mode === "find" && state.params.findSummary)) {
     if (els.speciesQuery) els.speciesQuery.value = state.species?.comName || state.params.speciesQuery || els.speciesQuery.value;
     renderSightings(state.species, state.areaCenter, state.params);
-  } else if (state.results.length) {
+  } else if (state.candidatePool.length) {
+    applyLifeListToCurrentResults();
     renderResults();
     renderMarkers();
   } else {
@@ -3214,13 +3138,11 @@ async function runRouteSearch(params) {
     return;
   }
 
-  // The re-ranking pool must have complete notable data so candidates are
-  // comparable: bound it (retaining rescued candidates), then fetch notables
-  // for every member. evaluateDetours already drops over-budget candidates;
-  // the filter is belt-and-suspenders.
+  // Retain every verified detour for list changes, but bound the initial
+  // notable lookups. Newly visible stops can load nearby reports on demand.
   const eligible = practical.filter((candidate) => candidate.addedMinutes <= params.maxDetour);
   // Notable reports do not feed the score, so candidates can be fully scored
-  // now that detour impact is known. The pool is exactly the union of the
+  // now that detour impact is known. Prefetch the union of the
   // top maxStops under the rankUtility ordering at EVERY selectable balance
   // level (the slider offers only the discrete BALANCE_LEVELS presets),
   // plus rescued candidates — so each level's visible set survives later
@@ -3235,17 +3157,15 @@ async function runRouteSearch(params) {
   const balanceUtilities = BALANCE_LEVELS
     .map((level) => (candidate) => (Number(candidate.birdPoints) || 0)
       + level.convMult * (Number(candidate.scoreParts?.practicality) || 0));
-  const pool = ranking.selectNotableCandidates(eligible, {
+  const pool = ranking.selectNotableCandidates(eligible.filter(matchesListFilter), {
     maxStops: params.maxStops,
     balanceUtilities
   });
   setStatus("Adding notable birds", "Checking nearby notable reports for the strongest practical candidates.");
   await fetchNotablesPerCandidate(pool, params);
-  scoreCandidates(pool, params);
-
   state.balanceLocked = false;
-  state.candidatePool = pool;
-  deriveVisibleResults();
+  state.candidatePool = eligible;
+  applyLifeListToCurrentResults();
 
   renderResults();
   renderMarkers();
@@ -3319,11 +3239,9 @@ async function runAreaSearch(params) {
 
   setStatus("Adding notable birds", "Checking recent notable reports for the strongest area matches.");
   await addAreaNotableObservations(practical, params);
-  scoreCandidates(practical, params);
-
   state.balanceLocked = false;
   state.candidatePool = practical;
-  deriveVisibleResults();
+  applyLifeListToCurrentResults();
 
   renderResults();
   renderMarkers();
@@ -3799,7 +3717,8 @@ async function createShortShareUrl(fallbackUrl) {
 // SecurityError beyond it), so keystroke-driven refreshes are debounced and
 // every replaceState is allowed to fail without breaking the interaction.
 let sharedUrlRefreshTimer = null;
-function scheduleSharedUrlRefresh() {
+function scheduleSharedUrlRefresh(event) {
+  if (event?.target === els.comparisonList || event?.target === els.missingOnly) return;
   if (sharedUrlRefreshTimer) clearTimeout(sharedUrlRefreshTimer);
   sharedUrlRefreshTimer = setTimeout(() => {
     sharedUrlRefreshTimer = null;
@@ -4093,7 +4012,6 @@ function updateInputSummaries() {
     : state.mode === "area"
       ? "Area"
       : `${clamp(Number(els.maxDetour.value || 60), 0, 240)}m`;
-  updateLifeListStatus();
   renderInsights();
 }
 
@@ -4108,60 +4026,100 @@ function parseTargetsInput() {
   ));
 }
 
-async function handleLifeListFile(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  try {
-    const text = await file.text();
-    const parsed = parseLifeListText(text, file.name);
-    if (!parsed.species.size) {
-      throw new Error("No bird species names were found. Try an eBird or iNaturalist CSV export.");
+function setBirdLists(collection) {
+  state.birdLists = collection;
+  const active = collection.lists.find(list => list.id === collection.activeId);
+  state.lifeList = { displayNames: [], ...active, species: new Set(active?.species) };
+  els.comparisonList.replaceChildren(new Option("None", ""),
+    ...collection.lists.map(list => new Option(list.name, list.id)));
+  els.comparisonList.value = collection.activeId;
+  els.missingOnlyField.hidden = !active;
+  els.missingOnly.checked = collection.missingOnly;
+  els.lifeListStatus.textContent = "";
+  els.birdLists.replaceChildren(...collection.lists.map(listRow));
+  applyLifeListToCurrentResults();
+  if (state.candidatePool.length) renderResultsIfPresent();
+  else els.liferCount.textContent = active ? "0" : "-";
+}
+
+function editBirdLists(collection) {
+  setBirdLists(collection);
+  savePreferences();
+  renderInsights();
+  if (!latestCacheWriteSucceeded) {
+    els.lifeListStatus.textContent = "Changes could not be saved in this browser.";
+  } else if (state.candidatePool.length) {
+    setStatus("Lists updated", "Showing matches from the current search. Search again to check additional stops.");
+  }
+}
+
+function listRow(list) {
+  const row = document.createElement("div");
+  row.className = "bird-list-row";
+  const count = list.displayNames.length || list.species.length;
+  row.innerHTML = `
+    <strong>${escapeHtml(list.name)}</strong>
+    <small class="field-hint">${count} species${list.id === state.birdLists.activeId ? " · Selected" : ""}</small>
+    <div class="file-actions">
+      <button type="button" class="rename-list">Rename</button>
+      <label class="file-button">Replace<input type="file" accept="${els.lifeListInput.accept}"></label>
+      <button type="button" class="delete-list">Delete</button>
+    </div>`;
+  row.querySelector("input").addEventListener("change", event => handleLifeListFile(event, list));
+  row.querySelector(".rename-list").addEventListener("click", () => {
+    const name = cleanTripName(window.prompt("List name", list.name));
+    if (!name || name === list.name) return;
+    const { lists } = state.birdLists;
+    if (lists.some(item => item !== list && normalizeName(item.name) === normalizeName(name))) {
+      els.lifeListStatus.textContent = "Choose a name that isn’t already in use.";
+      return;
     }
-    state.lifeList = {
+    editBirdLists({ ...state.birdLists, lists: lists.map(item => item === list ? { ...item, name } : item) });
+  });
+  row.querySelector(".delete-list").addEventListener("click", () => {
+    if (!window.confirm(`Delete “${list.name}” from My lists?`)) return;
+    const { activeId, lists, missingOnly } = state.birdLists;
+    editBirdLists({
+      lists: lists.filter(item => item !== list),
+      activeId: activeId === list.id ? "" : activeId,
+      missingOnly: missingOnly && activeId !== list.id
+    });
+  });
+  return row;
+}
+
+async function handleLifeListFile(event, replacing = null) {
+  const input = event.target;
+  const file = input.files?.[0];
+  if (!file) return;
+  const before = state.birdLists;
+  const base = cleanTripName(els.newListName.value) || cleanTripName(file.name.replace(/\.[^.]+$/, "")) || "List";
+  try {
+    const parsed = parseLifeListText(await file.text(), file.name);
+    if (before !== state.birdLists) throw new Error("Lists changed during import. Select the file again.");
+    if (!parsed.species.size) throw new Error("No bird species names were found. Check your file and try again.");
+    const list = {
+      id: replacing?.id || createTripId(),
+      name: replacing?.name || window.BirdLists.uniqueName(before.lists, base),
       source: parsed.source,
       fileName: file.name,
       importedAt: new Date().toISOString(),
-      species: parsed.species,
+      species: Array.from(parsed.species),
       displayNames: parsed.displayNames
     };
-    applyLifeListToCurrentResults();
-    savePreferences();
-    updateInputSummaries();
-    renderResultsIfPresent();
-    setStatus("Life list imported", `${state.lifeList.displayNames.length} species loaded from ${file.name}. Run search again for full reranking.`);
+    editBirdLists({
+      ...before,
+      lists: replacing ? before.lists.map(item => item === replacing ? list : item) : [...before.lists, list],
+      activeId: replacing ? before.activeId : list.id
+    });
+    if (!replacing) els.newListName.value = "";
+    if (latestCacheWriteSucceeded) els.lifeListStatus.textContent = `${list.name} imported from ${file.name}.`;
   } catch (error) {
-    setStatus("Import failed", error.message || "Could not import that life list.");
+    els.lifeListStatus.textContent = error.message || "Could not import that list.";
+    setStatus("Import failed", els.lifeListStatus.textContent);
   } finally {
-    els.lifeListInput.value = "";
+    input.value = "";
   }
-}
-
-function clearLifeList() {
-  state.lifeList = {
-    source: "",
-    fileName: "",
-    importedAt: "",
-    species: new Set(),
-    displayNames: []
-  };
-  applyLifeListToCurrentResults();
-  savePreferences();
-  updateInputSummaries();
-  renderResultsIfPresent();
-  setStatus("Life list cleared", "Imported-list matches will no longer affect ranking.");
-}
-
-function updateLifeListStatus() {
-  const count = state.lifeList.displayNames.length || state.lifeList.species.size;
-  if (!count) {
-    els.lifeListStatus.textContent = "Import an eBird or iNaturalist CSV to highlight recently reported species not on your list.";
-    els.clearLifeListButton.disabled = true;
-    return;
-  }
-  const source = state.lifeList.source ? `${state.lifeList.source} ` : "";
-  const fileName = state.lifeList.fileName ? ` from ${state.lifeList.fileName}` : "";
-  els.lifeListStatus.textContent = `${count} ${source}species imported${fileName}.`;
-  els.clearLifeListButton.disabled = false;
 }
 
 function handleDepartTimeChange() {
@@ -4365,7 +4323,7 @@ function timingSentence(stopTiming) {
 }
 
 function renderResultsIfPresent() {
-  if (!state.results.length) {
+  if (!state.candidatePool.length && !state.results.length) {
     els.liferCount.textContent = state.lifeList.species.size ? "0" : "-";
     renderInsights();
     return;
@@ -4380,43 +4338,30 @@ function renderResultsIfPresent() {
 }
 
 function applyLifeListToCurrentResults() {
-  // Restored trips have no candidate pool — re-scoring their truncated visible
-  // results would silently reorder the saved trip. A fresh search picks the
-  // life list up ("Run search again for full reranking"). The ranking stays
-  // locked, but lifer metadata (chips, reasons, details, report) must still
-  // track the imported list rather than the one saved with the trip.
-  if (state.balanceLocked) {
-    const lifeList = new Set(state.lifeList.species);
-    const restored = state.restoredSelectedStop
-      ? state.results.concat(state.restoredSelectedStop)
-      : state.results;
-    for (const candidate of restored) {
-      candidate.liferSpecies = lifeList.size
-        ? Array.from(candidate.species.values()).filter((obs) => !isSeenObservation(obs, lifeList))
-        : [];
-    }
-    return;
-  }
-  const pool = state.candidatePool.length ? state.candidatePool : state.results;
+  const pool = state.candidatePool;
   if (!pool.length) return;
-  const params = {
-    ...(state.params || {}),
-    maxDetour: state.params?.maxDetour ?? clamp(Number(els.maxDetour.value || 60), 0, 240),
-    lifeList: new Set(state.lifeList.species)
-  };
-  for (const candidate of pool) {
-    candidate.liferSpecies = params.lifeList.size
-      ? Array.from(candidate.species.values()).filter((obs) => !isSeenObservation(obs, params.lifeList))
+  const lifeList = state.lifeList.species;
+  const stops = state.restoredSelectedStop ? pool.concat(state.restoredSelectedStop) : pool;
+  for (const candidate of stops) {
+    candidate.liferSpecies = lifeList.size
+      ? Array.from(candidate.species.values()).filter(obs => !isSeenObservation(obs, lifeList))
       : [];
   }
-  // Legacy-scored candidates (older saved trips) keep their stored score.
-  const currentCandidates = pool.filter((candidate) => candidate.scoringVersion === SCORING_VERSION);
-  if (currentCandidates.length) scoreCandidates(currentCandidates, params);
-  if (state.candidatePool.length) {
-    deriveVisibleResults();
+  if (state.balanceLocked) {
+    // Saved trips contain only the original top stops. Preserve their scores and order.
+    state.results = pool.filter(matchesListFilter);
   } else {
-    state.results.sort(compareByRankUtility);
+    scoreCandidates(pool, { ...state.params, lifeList });
+    deriveVisibleResults();
   }
+  if (state.selectedId && !matchesListFilter(candidateById(state.selectedId))) {
+    state.selectedId = null;
+    els.detailsPanel.hidden = true;
+  }
+}
+
+function matchesListFilter(candidate) {
+  return !state.birdLists.missingOnly || Boolean(candidate?.liferSpecies?.length);
 }
 
 function parseLifeListText(text, fileName = "") {
@@ -6251,13 +6196,16 @@ function preliminaryScore(candidate, params) {
 async function evaluateDetours(candidates, origin, destination, baseDurationSeconds, params) {
   const practical = [];
   const ordered = orderRoutingCandidates(candidates, params);
+  // Spend the bounded route lookups on matching stops first. Keep the rest
+  // available if the user turns off the filter after searching.
+  if (state.birdLists.missingOnly) {
+    ordered.sort((a, b) => Number(matchesListFilter(b)) - Number(matchesListFilter(a)));
+  }
   const initialCount = Math.min(ordered.length, Math.max(params.maxStops, 15), MAX_INITIAL_DETOURS);
   // Evaluation-breadth target, separate from pool retention: keep
   // evaluating past the first round until max(2 × maxStops, 12) practical
-  // members exist, so balance changes have candidates from outside the top
-  // maxStops to promote. The pool itself is the per-level union selected
-  // later (selectNotableCandidates), which only retains already-evaluated
-  // candidates and costs no extra route calls. Still capped by
+  // members exist, so balance and list changes can promote candidates
+  // from outside the top maxStops. Still capped by
   // MAX_TOTAL_DETOURS to bound route-API usage — at high maxStops the
   // practical set may stay smaller than the target.
   const refillTarget = Math.max(params.maxStops * 2, 12);
@@ -6348,15 +6296,28 @@ function orderRoutingCandidates(candidates, params) {
   return ordered;
 }
 
-async function fetchNotablesPerCandidate(list, params) {
+async function loadNewlyVisibleNotables() {
+  if (state.balanceLocked || state.params?.mode !== "route") return;
+  const pending = state.results.filter(stop => stop.evidence?.notableNearby?.status === "pending");
+  if (!pending.length) return;
+  for (const stop of pending) stop.evidence.notableNearby.status = "loading";
+  const params = state.params;
+  await fetchNotablesPerCandidate(pending, params, true);
+  if (params !== state.params) return;
+  renderResultsIfPresent();
+  renderWarnings();
+}
+
+async function fetchNotablesPerCandidate(list, params, background = false) {
   let failed = 0;
   for (let i = 0; i < list.length; i += 1) {
     const candidate = list[i];
-    setStatus("Adding notable birds", `Checking notable reports ${i + 1} of ${list.length}.`);
+    if (background && state.params !== params) return;
+    if (!background) setStatus("Adding notable birds", `Checking notable reports ${i + 1} of ${list.length}.`);
     try {
       candidate.notable = await apiJson(
         `/api/ebird/notable?lat=${candidate.lat}&lng=${candidate.lng}&dist=${Math.min(params.radiusKm, 10)}&back=${params.recentDays}&maxResults=100`,
-        { token: params.token }
+        { token: background ? els.apiToken.value.trim() : params.token }
       );
       if (candidate.evidence) {
         candidate.evidence.notableNearby = {
@@ -6371,7 +6332,7 @@ async function fetchNotablesPerCandidate(list, params) {
       failed += 1;
     }
   }
-  if (failed) {
+  if (failed && (!background || state.params === params)) {
     addWarning(`${failed} of ${list.length} notable-report lookups failed; notable counts may be understated.`);
   }
 }
@@ -6479,7 +6440,8 @@ function deriveVisibleResults() {
   const maxStops = Number.isFinite(state.params?.maxStops)
     ? state.params.maxStops
     : clamp(Number(els.maxStops.value || 10), 3, 20);
-  state.results = [...state.candidatePool].sort(compareByRankUtility).slice(0, maxStops);
+  state.results = state.candidatePool.filter(matchesListFilter).sort(compareByRankUtility).slice(0, maxStops);
+  loadNewlyVisibleNotables();
 }
 
 function candidateById(id) {
@@ -6592,7 +6554,7 @@ function parseObservationDate(value) {
 function pinnedStops() {
   const source = state.candidatePool.length ? state.candidatePool : state.results;
   const byId = new Map(source.map((candidate) => [candidate.id, candidate]));
-  // A restored trip has no candidate pool, so its out-of-rank selected stop
+  // A restored trip has a truncated pool, so its out-of-rank selected stop
   // lives only in restoredSelectedStop; without it a pin would be pruned.
   const restored = state.restoredSelectedStop;
   if (restored && !byId.has(restored.id)) byId.set(restored.id, restored);
@@ -7109,9 +7071,11 @@ function renderResults() {
   els.resultsList.innerHTML = "";
 
   if (!state.results.length) {
-    els.orderToggle.hidden = true;
-    els.resultsList.className = "results-list empty";
-    els.resultsList.innerHTML = '<div class="empty-state"><i data-lucide="search-x"></i><p>No stops matched the current constraints.</p></div>';
+    renderEmptyResults("search-x", state.birdLists.missingOnly
+      ? `No stops with recent reports of species missing from ${state.lifeList.name}. Turn off the list filter or widen your search.`
+      : "No stops matched the current constraints.");
+    renderComparison();
+    syncBalanceControls();
     if (window.lucide) window.lucide.createIcons();
     return;
   }
@@ -7145,7 +7109,7 @@ function renderResults() {
 }
 
 function outOfRankPinnedStops() {
-  return pinnedStops().filter((stop) => !state.results.some((item) => item.id === stop.id));
+  return pinnedStops().filter(matchesListFilter).filter((stop) => !state.results.some((item) => item.id === stop.id));
 }
 
 function buildStopCard(candidate, index, { outOfRank, scale, byArrival }) {
@@ -7435,7 +7399,10 @@ function syncComparisonButtons() {
 
 function renderComparison() {
   // Resolve through candidateById so out-of-rank pinned stops stay comparable.
-  state.comparisonIds = state.comparisonIds.filter((id) => candidateById(id));
+  state.comparisonIds = state.comparisonIds.filter((id) => {
+    const candidate = candidateById(id);
+    return candidate && matchesListFilter(candidate);
+  });
   if (!state.results.length) {
     els.comparisonPanel.hidden = true;
     els.comparisonContent.innerHTML = "";
@@ -7515,7 +7482,7 @@ function compareNotablesCell(candidate) {
   const unseenCount = unseenNotableSpecies(candidate).length;
   return `
     <b>${uniqueNotableCount(candidate)} nearby notable</b>
-    ${state.lifeList.species.size ? `<small>${unseenCount} unseen in your life list</small>` : ""}
+    ${state.lifeList.species.size ? `<small>${unseenCount} new for ${escapeHtml(state.lifeList.name)}</small>` : ""}
     <small>${notableNames.length ? notableNames.map(escapeHtml).join(", ") : "No notable reports loaded"}</small>
   `;
 }
@@ -7732,7 +7699,7 @@ function candidateChips(candidate, index) {
       count: liferNames.length,
       index,
       kind: "lifer",
-      label: "not on your list",
+      label: `new for ${state.lifeList.name}`,
       names: liferNames,
       title: "Unseen recent species at this stop"
     }));
@@ -8038,11 +8005,11 @@ function renderInsights() {
       ? `${liveTargets.length} target species queued`
       : "No target species queued";
     const lifeText = lifeListCount
-      ? `${lifeListCount} imported life-list species will be treated as already seen`
-      : "no life list imported";
+      ? `${lifeListCount} species on ${state.lifeList.name} will be treated as already seen`
+      : "no list selected";
     els.targetSpeciesSummary.textContent = `${targetText}; ${lifeText}.`;
   } else {
-    els.targetSpeciesSummary.textContent = `Add targets or import a life list to highlight matching reports ${state.mode === "area" ? "nearby" : "along the corridor"}.`;
+    els.targetSpeciesSummary.textContent = `Add targets or select a list to highlight matching reports ${state.mode === "area" ? "nearby" : "along the corridor"}.`;
   }
 
   if (state.results.length) {
@@ -8460,7 +8427,7 @@ function buildReportMarkup() {
       ${param("Recent window", `${p.recentDays} days`)}
       ${param("Max stops", p.maxStops)}
       ${param("Targets", p.targets.length ? p.targets.join(", ") : "none")}
-      ${param("Life list", state.lifeList.species.size ? `${state.lifeList.displayNames.length || state.lifeList.species.size} species from ${state.lifeList.fileName || state.lifeList.source || "import"}` : "none")}
+      ${param("Compare against", state.lifeList.species.size ? `${state.lifeList.displayNames.length || state.lifeList.species.size} species from ${state.lifeList.name}${state.birdLists.missingOnly ? " (matching stops only)" : ""}` : "none")}
     </dl>`;
 
   const allRoutePoints = reportRoutePoints(orderedStops);
