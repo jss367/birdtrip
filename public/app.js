@@ -8058,7 +8058,7 @@ function candidateLinks(candidate) {
   };
 }
 
-function directionsUrlForPoints(points, provider = state.params?.mapProvider || state.provider) {
+function directionsUrlForPoints(points, provider) {
   const coords = points
     .filter((point) => Number.isFinite(point?.lat) && Number.isFinite(point?.lng))
     .map((point) => ({ lat: point.lat, lng: point.lng }));
@@ -8141,7 +8141,7 @@ function reportOrderedStops(isArea) {
 }
 
 function reportDirectionsLink(points, label = "Open directions") {
-  const url = directionsUrlForPoints(points);
+  const url = directionsUrlForPoints(points, state.params?.mapProvider || state.provider);
   if (!url) return "";
   return `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`;
 }
@@ -8158,18 +8158,21 @@ function reportRoutePoints(stops) {
   return points;
 }
 
-function reportMapLayout() {
+// Ranked maps show every result along the plain route so the offline plan can
+// hide lower-ranked pins. Pins are laid out in rank order, so hiding later
+// ranks leaves earlier badges where they are.
+function reportMapLayout(stops = null, ranked = false) {
   const isArea = state.params.mode === "area";
   if (!isArea && state.params.mode !== "route") return null;
-  const stops = reportOrderedStops(isArea);
-  const route = state.itinerary?.status === "ready" ? state.itinerary.route : state.route;
+  stops ??= reportOrderedStops(isArea);
+  const route = !ranked && state.itinerary?.status === "ready" ? state.itinerary.route : state.route;
   const coordinates = isArea ? [] : route?.geometry?.coordinates || [];
   const center = isArea ? state.areaCenter : null;
   const pins = [
     center ? { ...center, label: "C", name: "Search center" } : null,
     !isArea && state.origin ? { ...state.origin, label: "S", name: "Start" } : null,
     !isArea && state.destination ? { ...state.destination, label: "E", name: "End" } : null,
-    ...(stops.length ? stops : state.results.slice(0, 8)).map(({ lat, lng, name }, index) => ({
+    ...(stops.length ? stops : state.results).map(({ lat, lng, name }, index) => ({
       lat, lng, name, label: String(index + 1), stop: true
     }))
   ].filter(Boolean);
@@ -8179,28 +8182,39 @@ function reportMapLayout() {
   });
 }
 
-function buildReportMapMarkup(isArea, orderedStops, map) {
+// Each map's layout is pushed onto `maps` so an export can add a background
+// map to the matching SVG (data-map is its index).
+function buildReportMapMarkup(isArea, orderedStops, maps = [], ranked = false) {
+  const map = reportMapLayout(orderedStops, ranked);
   if (!map) return "<p>Map unavailable. Use the coordinates listed below.</p>";
+  maps.push(map);
   const { width, height, circle, route, markers } = map;
+  const rank = pin => ranked && pin.stop ? ` data-rank="${pin.label}"` : "";
   const routePath = route.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-  const leaders = markers.filter(pin => pin.moved).map(({ x, y, badge }) => `
-    <line x1="${x}" y1="${y}" x2="${badge.x}" y2="${badge.y}" stroke="white" stroke-width="4"/>
-    <line x1="${x}" y1="${y}" x2="${badge.x}" y2="${badge.y}" stroke="#13483d" stroke-width="1.8"/>
-    <circle cx="${x}" cy="${y}" r="4" fill="#13483d" stroke="white" stroke-width="1.5"/>`).join("");
-  const badges = markers.map(pin => `
-    <g class="report-map-${pin.stop ? "stop" : "endpoint"}" transform="translate(${pin.badge.x.toFixed(1)} ${pin.badge.y.toFixed(1)})">
+  const leaders = markers.filter(pin => pin.moved && pin.badge).map((pin) => `
+    <g class="report-map-leader"${rank(pin)}>
+      <line x1="${pin.x}" y1="${pin.y}" x2="${pin.badge.x}" y2="${pin.badge.y}" stroke="white" stroke-width="4"/>
+      <line x1="${pin.x}" y1="${pin.y}" x2="${pin.badge.x}" y2="${pin.badge.y}" stroke="#13483d" stroke-width="1.8"/>
+      <circle cx="${pin.x}" cy="${pin.y}" r="4" fill="#13483d" stroke="white" stroke-width="1.5"/>
+    </g>`).join("");
+  const badges = markers.map(pin => {
+    const badge = pin.badge || pin;
+    return `
+    <g class="report-map-${pin.stop ? "stop" : "endpoint"}"${rank(pin)} transform="translate(${badge.x.toFixed(1)} ${badge.y.toFixed(1)})">
       <title>${pin.stop ? pin.label + ". " : ""}${escapeHtml(pin.name)} (${reportCoordinate(pin)})</title>
       ${pin.stop ? '<circle r="14"/>' : '<rect x="-13" y="-13" width="26" height="26" rx="5"/>'}
       <text y="5">${pin.label}</text>
-    </g>`).join("");
+    </g>`;
+  }).join("");
 
   return `
     <section class="report-map-card">
       <div class="report-section-heading">
         <h2>Offline map</h2>
-        ${!isArea ? reportDirectionsLink(reportRoutePoints(orderedStops), "Full route directions") : ""}
+        ${ranked && !isArea ? '<a id="planDirections" hidden>Directions via selected stops</a>' : ""}
+        ${!ranked && !isArea ? reportDirectionsLink(reportRoutePoints(orderedStops), "Full route directions") : ""}
       </div>
-      <svg class="report-map" viewBox="0 0 ${width} ${height}" role="img" aria-label="${isArea ? "Search area" : "Route"} and numbered stops">
+      <svg class="report-map" data-map="${maps.length - 1}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${isArea ? "Search area" : "Route"} and numbered stops">
         <rect class="report-map-bg" width="${width}" height="${height}"></rect>
         ${circle ? `<circle class="report-map-radius" cx="${circle.x}" cy="${circle.y}" r="${circle.r}"/>` : ""}
         ${routePath ? `<polyline class="report-map-route" points="${routePath}"/>` : ""}
@@ -8214,16 +8228,16 @@ function buildReportMapMarkup(isArea, orderedStops, map) {
     </section>`;
 }
 
-function buildStopOrderBlock(isArea, orderedStops) {
-  if (isArea) {
+function buildStopOrderBlock(isArea, orderedStops, ranked = false) {
+  if (isArea || ranked) {
     if (!orderedStops.length) return "";
     return `
-      <h2>Ranked visit order</h2>
+      <h2>${ranked ? "Selected stops by rank" : "Ranked visit order"}</h2>
       <ol class="report-stop-order">
-        ${orderedStops.map((candidate) => `
-          <li>
-            <b>${escapeHtml(candidate.name)}</b>
-            <span>${reportCoordinate(candidate)} · ${candidate.score} score · ${candidate.species.size} species</span>
+        ${orderedStops.map((candidate, index) => `
+          <li value="${index + 1}" data-rank="${index + 1}">
+            <b>${ranked ? `<a href="#stop-${index + 1}">${escapeHtml(candidate.name)}</a>` : escapeHtml(candidate.name)}</b>
+            <span>${reportCoordinate(candidate)} · ${candidate.score} score · ${candidate.species.size} species${isArea ? "" : ` · +${Math.round(candidate.addedMinutes)} min detour`}</span>
             ${reportDirectionsLink([candidate], "Map link")}
           </li>`).join("")}
       </ol>`;
@@ -8271,7 +8285,7 @@ function buildStopOrderBlock(isArea, orderedStops) {
     </ol>`;
 }
 
-function buildTargetCoverageBlock() {
+function buildTargetCoverageBlock(interactive) {
   const targets = state.params?.targets || [];
   if (!targets.length) {
     return `
@@ -8298,9 +8312,9 @@ function buildTargetCoverageBlock() {
       ${matchedTargets.map((entry) => `
         <li>
           <b>${escapeHtml(entry.display)}</b>
-          ${entry.matches.length
-            ? `<span>${entry.matches.slice(0, 4).map(({ candidate, index, obs }) => `#${index + 1} ${escapeHtml(candidate.name)}${obs.obsDt ? ` (${escapeHtml(obs.obsDt)})` : ""}`).join("; ")}</span>`
-            : "<span>No match in ranked stops for the selected date window.</span>"}
+          ${entry.matches.slice(0, interactive ? undefined : 4).map(({ candidate, index, obs }) =>
+            `<span data-rank="${index + 1}">#${index + 1} ${escapeHtml(candidate.name)}${obs.obsDt ? ` (${escapeHtml(obs.obsDt)})` : ""}</span>`).join("")}
+          ${!entry.matches.length || interactive ? `<span class="no-target-match"${entry.matches.length ? " hidden" : ""}>No match in the selected stops.</span>` : ""}
         </li>`).join("")}
     </ul>`;
 }
@@ -8340,7 +8354,9 @@ function renderReport() {
   els.report.innerHTML = buildReportMarkup();
 }
 
-function buildReportMarkup(map = reportMapLayout()) {
+// `maps` collects the layout of each map in the markup, in data-map order.
+function buildReportMarkup(standalone = false, maps = []) {
+  const interactive = standalone && state.results.length > 1;
   const p = state.params;
   if (p.mode === "find") return finderView(true).html;
   if (p.mode === "species") return buildSpeciesReportMarkup();
@@ -8378,7 +8394,7 @@ function buildReportMarkup(map = reportMapLayout()) {
     <dl class="report-route">
       ${param("Location", state.routeName || p.origin)}
       ${param("Radius", `${p.radiusKm} km`)}
-      ${param("Ranked stops", state.results.length)}
+      ${param("Original results", state.results.length)}
       ${state.areaCenter ? param("Center coordinates", `${state.areaCenter.lat.toFixed(5)}, ${state.areaCenter.lng.toFixed(5)}`) : ""}
     </dl>` : `
     <h2>Route summary</h2>
@@ -8386,10 +8402,10 @@ function buildReportMarkup(map = reportMapLayout()) {
       ${param("Route", state.routeName || `${p.origin} to ${p.destination}`)}
       ${param("Distance", `${miles(route.distanceMeters).toFixed(0)} mi`)}
       ${param("Drive time", formatMinutes(route.durationSeconds / 60))}
-      ${param("Ranked stops", state.results.length)}
+      ${param("Original results", state.results.length)}
       ${param("Pinned stops", state.pinnedIds.length)}
       ${state.itinerary?.status === "ready" ? param("Pinned route added", `+${formatMinutes(state.itinerary.addedMinutes)} / +${state.itinerary.addedMiles.toFixed(1)} mi`) : ""}
-      ${param("Full directions", reportDirectionsLink(allRoutePoints, "Open route"), { raw: true })}
+      ${param(orderedStops.length ? "Pinned directions" : "Direct route", reportDirectionsLink(allRoutePoints, "Open route"), { raw: true })}
     </dl>`;
 
   const stopsBlock = state.results.length
@@ -8400,7 +8416,7 @@ function buildReportMarkup(map = reportMapLayout()) {
         const links = candidateLinks(candidate);
         const stopTiming = candidateTiming(candidate);
         return `
-          <div class="report-stop">
+          <div class="report-stop" id="stop-${index + 1}" data-rank="${index + 1}">
             <h3>${index + 1}. ${escapeHtml(candidate.name)}</h3>
             <p class="report-stop-meta">
               Score ${candidate.score} ·
@@ -8428,14 +8444,20 @@ function buildReportMarkup(map = reportMapLayout()) {
       }).join("")}`
     : `<h2>Ranked stops</h2><p>No stops matched the current ${isArea ? "area settings" : "detour budget"}.</p>`;
 
+  let itinerary = "";
+  if (!interactive || (!isArea && orderedStops.length)) {
+    itinerary = buildReportMapMarkup(isArea, orderedStops, maps) + buildStopOrderBlock(isArea, orderedStops);
+    if (interactive) itinerary = `<details><summary>Original pinned itinerary (${orderedStops.length})</summary>${itinerary}</details>`;
+  }
+  const plan = interactive ? buildReportPlan(isArea, maps) : "";
   return `
     <h1>Birdtrip ${isArea ? "Area" : "Trip"} Report</h1>
     <p class="report-sub">${escapeHtml(state.routeName || "")} · Generated ${escapeHtml(generated)}</p>
+    ${plan}
     ${paramsBlock}
     ${summaryBlock}
-    ${buildReportMapMarkup(isArea, orderedStops, map)}
-    ${buildStopOrderBlock(isArea, orderedStops)}
-    ${buildTargetCoverageBlock()}
+    ${itinerary}
+    ${buildTargetCoverageBlock(interactive)}
     ${buildFallbackNotesBlock(isArea, orderedStops)}
     ${stopsBlock}
   `;
@@ -8505,14 +8527,15 @@ function buildSpeciesReportMarkup() {
   `;
 }
 
-async function embedMap(report, map) {
+async function embedMap(report, map, index = 0) {
+  const card = report.querySelector(`svg[data-map="${index}"]`).closest(".report-map-card");
   const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
   image.setAttribute("width", map.width);
   image.setAttribute("height", map.height);
   image.setAttribute("href", await window.BirdtripReportMap.basemap(map));
   await image.decode?.();
-  report.querySelector(".report-map-bg").after(image);
-  report.querySelector(".map-credit").innerHTML = `
+  card.querySelector(".report-map-bg").after(image);
+  card.querySelector(".map-credit").innerHTML = `
     <a href="https://openfreemap.org/">OpenFreeMap</a>
     © <a href="https://openmaptiles.org/">OpenMapTiles</a>
     © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>`;
@@ -8529,23 +8552,26 @@ async function exportReport(print) {
 
   // Freeze the report before fetching tiles. A later search or a changed
   // itinerary must never put one trip's markers on another trip's map.
+  // Printing uses the static report; the download gets the offline stop plan.
   const params = state.params;
-  const map = reportMapLayout();
+  const maps = [];
   const report = document.createElement("div");
-  report.innerHTML = buildReportMarkup(map);
+  report.innerHTML = buildReportMarkup(!print, maps);
   const fileName = reportFileName();
   const title = reportTitle();
   let mapUnavailable = false;
   exportingReport = true;
   els.downloadReportButton.disabled = els.printButton.disabled = true;
   try {
-    if (map) {
+    if (maps.length) {
       setStatus("Preparing offline map", "Saving roads, water, and place names with your stops.");
-      try {
-        await embedMap(report, map);
-      } catch (error) {
-        mapUnavailable = true;
-        console.warn("Exporting the stop diagram without a background map", error);
+      for (const [index, map] of maps.entries()) {
+        try {
+          await embedMap(report, map, index);
+        } catch (error) {
+          mapUnavailable = true;
+          console.warn("Exporting the stop diagram without a background map", error);
+        }
       }
     }
     if (print) {
@@ -8565,6 +8591,118 @@ async function exportReport(print) {
     els.downloadReportButton.disabled = state.searchInFlight;
     els.printButton.disabled = false;
   }
+}
+
+function buildReportPlan(isArea, maps = []) {
+  // Include only the routing inputs needed offline, never the search credentials.
+  const point = (place) => place && ({ lat: place.lat, lng: place.lng });
+  const route = isArea ? null : {
+    origin: point(state.origin),
+    destination: point(state.destination),
+    provider: state.params.mapProvider || state.provider,
+    stops: state.results.map(stop => ({
+      ...point(stop),
+      progress: Number.isFinite(stop.routeProgress) ? stop.routeProgress : 1,
+      minutes: stop.addedMinutes
+    }))
+  };
+  const count = state.results.length;
+  return `
+    <section id="reportPlan" data-route="${escapeHtml(JSON.stringify(route))}">
+      <div class="plan-controls" hidden>
+        <div class="plan-heading">
+          <label for="planCount">How many stops?</label>
+          <output for="planCount planVisit planBudget" id="planTotal"></output>
+        </div>
+        <div class="plan-inputs">
+          <input type="range" id="planCount" min="1" max="${count}" value="${count}" step="1">
+          <div class="plan-options">
+            <label>Birding per stop
+              <select id="planVisit">
+                ${[15, 30, 45, 60, 90, 120].map(m => `<option value="${m}"${m === 60 ? " selected" : ""}>${m} min</option>`).join("")}
+              </select>
+            </label>
+            ${isArea ? "" : `<label>Extra driving (min)
+              <input id="planBudget" type="number" min="0" step="1" placeholder="No limit">
+            </label>`}
+          </div>
+        </div>
+        <p class="report-note">${isArea
+          ? "Highest-ranked stops first. Birding time excludes travel."
+          : "We add individual detours in rank order and skip stops that exceed your budget. Birding time excludes travel. Directions visit selected stops in drive order."}</p>
+        <p id="planPick" class="report-note" hidden>Top pick · <a></a></p>
+        <p id="planEmpty" hidden>No stop fits this driving budget. Increase the limit or clear it to see more.</p>
+        ${isArea ? "" : '<p id="planDirectionsLimit" class="report-note" hidden>Google Maps links support at most 3 stops. Narrow the selection to get directions.</p>'}
+      </div>
+      ${buildReportMapMarkup(isArea, state.results, maps, true)}
+      <div id="planOrder">${buildStopOrderBlock(isArea, state.results, true)}</div>
+    </section>`;
+}
+
+// Serialized into the downloaded file. Keep this independent of app state and
+// network services so a saved report works without a connection.
+function initReportPlan(directions) {
+  const plan = document.getElementById("reportPlan");
+  const route = JSON.parse(plan.dataset.route);
+  const count = plan.querySelector("#planCount");
+  const visit = plan.querySelector("#planVisit");
+  const budget = plan.querySelector("#planBudget");
+  const total = plan.querySelector("#planTotal");
+  const ranked = document.querySelectorAll("[data-rank]");
+  function duration(minutes) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (!hours) return rest + "m";
+    return hours + "h" + (rest ? " " + rest + "m" : "");
+  }
+
+  // Map badges are laid out ahead of time in rank order, so hiding
+  // lower-ranked stops leaves earlier badges and their leader lines in place.
+  function update() {
+    const limit = budget && Number.isFinite(budget.valueAsNumber) ? Math.max(0, budget.valueAsNumber) : Infinity;
+    const selected = new Set();
+    let driving = 0;
+    for (let rank = 1; rank <= Number(count.max) && selected.size < count.valueAsNumber; rank++) {
+      const minutes = route ? route.stops[rank - 1].minutes : 0;
+      if (Number.isFinite(limit) && (!Number.isFinite(minutes) || driving + minutes > limit)) continue;
+      driving += minutes;
+      selected.add(rank);
+    }
+    for (const element of ranked) {
+      element.toggleAttribute("hidden", !selected.has(Number(element.dataset.rank)));
+    }
+    for (const message of document.querySelectorAll(".no-target-match")) {
+      message.hidden = Boolean(message.parentElement.querySelector("[data-rank]:not([hidden])"));
+    }
+    const n = selected.size;
+    const first = plan.querySelector("#planOrder li:not([hidden]) b a");
+    const pick = plan.querySelector("#planPick");
+    pick.hidden = !first;
+    if (first) pick.querySelector("a").replaceWith(first.cloneNode(true));
+    const label = n + (n === 1 ? " stop" : " stops") + " · " + duration(n * Number(visit.value)) + " birding";
+    total.textContent = label + (route && n ? " · ~" + duration(Math.round(driving)) + " extra driving" : "");
+    count.setAttribute("aria-valuetext", n === count.valueAsNumber ? label : "Up to " + count.value + " stops. " + label);
+    plan.querySelector("#planEmpty").hidden = n > 0;
+    plan.querySelector("#planOrder").hidden = !n;
+    if (route) {
+      const link = plan.querySelector("#planDirections");
+      const stops = Array.from(selected, rank => route.stops[rank - 1]).sort((a, b) => a.progress - b.progress);
+      // Google Maps mobile links accept at most 3 waypoints (see
+      // navigation-export.js); beyond that it drops stops, so offer no link.
+      const tooMany = route.provider === "google" && stops.length > 3;
+      const note = plan.querySelector("#planDirectionsLimit");
+      if (note) note.hidden = !tooMany;
+      if (link) {
+        link.hidden = !n || tooMany;
+        if (tooMany) link.removeAttribute("href");
+        else link.href = directions([route.origin, ...stops, route.destination], route.provider);
+      }
+    }
+  }
+
+  plan.addEventListener("input", update);
+  update();
+  plan.querySelector(".plan-controls").hidden = false;
 }
 
 function reportTitle() {
@@ -8589,6 +8727,7 @@ ${reportDocumentCss()}
   <main class="report">
 ${reportMarkup}
   </main>
+  ${reportMarkup.includes('id="reportPlan"') ? `<script>(${initReportPlan})(${directionsUrlForPoints});</script>` : ""}
 </body>
 </html>
 `;
@@ -8849,6 +8988,78 @@ a {
   font-size: 0.82rem;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+.report [hidden] {
+  display: none !important;
+}
+
+.plan-controls {
+  border: 1px solid #a7d9c8;
+  border-radius: 12px;
+  padding: 16px;
+  background: #effaf5;
+}
+
+.plan-heading,
+.plan-options,
+.plan-options label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-weight: 700;
+}
+
+.plan-heading {
+  justify-content: space-between;
+}
+
+#planPick a {
+  font-weight: 700;
+}
+
+#planTotal {
+  color: #065f46;
+  font-variant-numeric: tabular-nums;
+}
+
+#planCount {
+  width: 100%;
+  height: 36px;
+  margin: 4px 0;
+  accent-color: #047857;
+  cursor: pointer;
+}
+
+.plan-options {
+  font-size: 0.875rem;
+}
+
+.plan-options input,
+.plan-options select {
+  width: 7rem;
+  font: inherit;
+  color: var(--text);
+  background: white;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 6px;
+}
+
+.report details {
+  margin-top: 18px;
+}
+
+.report summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+@media print {
+  .plan-inputs, .plan-heading label {
+    display: none;
+  }
 }
 
 @media (max-width: 720px) {
