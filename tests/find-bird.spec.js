@@ -157,3 +157,18 @@ test("returning to the starting point before blur settles keeps suggestions open
   await suggestion.click();
   await expect(origin).toHaveValue("San Diego, CA");
 });
+
+test("a report keeps the watch window in local trip time and omits restricted stops", async ({ page }) => {
+  await setup(page);
+  await page.goto(url);
+  await expect(page.locator("#resultsList .first-choice")).toContainText("7:45 AM");
+  await page.click("#shareReportButton");
+  await expect(page.locator("#reportLink")).toBeVisible();
+  const link = await page.locator("#reportLink").inputValue();
+  await page.route("https://tiles.openfreemap.org/**", route => route.abort());
+  await page.goto(link);
+  await expect(page.locator("#meta")).toContainText("2026-12-20");
+  await expect(page.locator("article").first()).toContainText("7:45 AM");
+  await expect(page.locator("#report")).not.toContainText("Navy Lodge");
+  await expect(page.locator("#controls")).toBeHidden();
+});

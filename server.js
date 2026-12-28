@@ -1106,7 +1106,7 @@ async function handleApi(req, res, url) {
       enforceTripCreateLimit(req);
       const data = await readJsonBody(req, TRIP_BODY_LIMIT_BYTES);
       const { slug } = await store.createTrip(data);
-      return sendJson(res, 201, { slug, path: `/t/${slug}` });
+      return sendJson(res, 201, { slug, path: data.report ? `/report.html#${slug}` : `/t/${slug}` });
     }
 
     const tripMatch = url.pathname.match(/^\/api\/trips\/([A-Za-z0-9]+)$/);

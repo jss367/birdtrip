@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; base-uri 'none'; form-action 'none'">
+  <title>Shared birding report · Birdtrip</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/report.css">
+  <script defer src="/report-map.js"></script>
+  <script defer src="/navigation-export.js"></script>
+  <script defer src="/report-link.js"></script>
+  <script defer src="/report-view.js"></script>
+</head>
+<body>
+  <main>
+    <header><a href="/">Birdtrip</a> &nbsp; / &nbsp; Shared report</header>
+    <p id="status" role="status">Opening the shared report…</p>
+    <noscript>Turn on JavaScript to view this report.</noscript>
+    <section id="report" hidden>
+      <h1></h1>
+      <p id="meta"></p>
+      <div id="controls" hidden>
+        <button id="reset">Original plan</button>
+        <button id="toggle">Select all</button>
+        <label id="countLabel"><span id="limit"></span>
+          <input id="count" type="range" min="0" step="1">
+        </label>
+        <label id="budgetLabel">Extra driving (min)
+          <input id="budget" type="number" min="0" placeholder="No limit">
+        </label>
+        <label>Birding per stop
+          <select id="minutes">
+            <option value="15">15 min</option><option value="30">30 min</option>
+            <option value="45">45 min</option><option value="60" selected>1 hour</option>
+            <option value="90">1½ hours</option><option value="120">2 hours</option>
+          </select>
+        </label>
+      </div>
+      <p id="hint" hidden>Use the slider to pick stops in priority order, or select them individually.</p>
+      <output aria-live="polite"></output>
+      <div class="columns">
+        <figure>
+          <svg role="img" aria-label="Map with numbered birding stops" id="map"></svg>
+          <figcaption>Map by <a href="https://openfreemap.org/">OpenFreeMap</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></figcaption>
+          <p id="legend"></p>
+          <a id="directions" hidden>Directions for selected stops</a>
+        </figure>
+        <div id="stops"></div>
+      </div>
+      <footer>Shared recommendations reflect the original search. Check current access and conditions before traveling. Your changes here only affect this view.</footer>
+    </section>
+  </main>
+</body>
+</html>

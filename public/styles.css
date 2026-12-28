@@ -1209,10 +1209,43 @@ select {
   font-weight: 800;
 }
 
+#reportDialog #copyReportButton {
+  color: white;
+  background: var(--accent-strong);
+}
+
+@media (min-width: 981px) {
+  .results-header:has(#resultsActions) {
+    flex-wrap: wrap;
+  }
+
+  .results-header:has(#resultsActions) > div:first-child {
+    flex: 1 1 265px;
+  }
+
+  #resultsActions {
+    margin-left: auto;
+  }
+}
+
+#reportDialog p {
+  margin: 0;
+  font-size: 0.93rem;
+}
+
+#reportDialog .results-actions {
+  margin-top: 12px;
+}
+
+#reportDialog a {
+  color: var(--accent-strong);
+}
+
 .results-actions {
   display: flex;
   align-items: center;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 9px;
 }
 

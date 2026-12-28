@@ -83,6 +83,14 @@ const SESSION_TOKEN_KEY = "birdtripEbirdApiToken";
 
 const els = {
   resultsActions: document.querySelector("#resultsActions"),
+  shareReportButton: document.querySelector("#shareReportButton"),
+  reportDialog: document.querySelector("#reportDialog"),
+  reportLink: document.querySelector("#reportLink"),
+  reportLinkActions: document.querySelector("#reportLinkActions"),
+  reportLinkStatus: document.querySelector("#reportLinkStatus"),
+  reportPreview: document.querySelector("#reportPreview"),
+  sendReportButton: document.querySelector("#sendReportButton"),
+  copyReportButton: document.querySelector("#copyReportButton"),
   shareTripButton: document.querySelector("#shareTripButton"),
   downloadReportButton: document.querySelector("#downloadReportButton"),
   settingsButton: document.querySelector("#settingsButton"),
@@ -388,6 +396,9 @@ async function init() {
   }
   els.balanceSlider.addEventListener("input", () => setBalance(els.balanceSlider.value));
   els.balanceSliderResults.addEventListener("input", () => setBalance(els.balanceSliderResults.value));
+  els.shareReportButton.addEventListener("click", shareReport);
+  els.copyReportButton.addEventListener("click", () => sendReport(false));
+  els.sendReportButton.addEventListener("click", () => sendReport(true));
   els.shareTripButton.addEventListener("click", shareCurrentTrip);
   els.downloadReportButton.addEventListener("click", () => exportReport(false));
   els.settingsButton.addEventListener("click", () => openSettingsModal());
@@ -3655,6 +3666,111 @@ function applyPendingSharedPins() {
   recalculateItinerary();
 }
 
+// Keep this projection explicit. Saved trips contain private fields, the
+// candidate pool and observations that are not part of the visible report.
+function reportSnapshot() {
+  const p = state.params;
+  const point = place => [Number(place.lat.toFixed(5)), Number(place.lng.toFixed(5))];
+  const route = p.mode === "route";
+  const sightings = usesSpecies(p.mode);
+  const pins = route ? pinnedStops() : [];
+  const results = sightings
+    ? state.sightingLocations.filter(stop => !stop.observations?.some(obs => obs.locationPrivate))
+    : displayOrderedResults();
+  const stops = [...results, ...pins.filter(pin => !results.some(stop => stop.id === pin.id))];
+  const report = {
+    mode: p.mode,
+    title: state.routeName || p.origin,
+    date: new Date().toLocaleDateString("en-US", { dateStyle: "medium" }),
+    days: p.recentDays,
+    start: point(route ? state.origin : state.areaCenter),
+    radius: p.radiusKm,
+    stops: stops.map(stop => {
+      const entry = { name: stop.name, point: point(stop) };
+      if (/^L\d+$/.test(stop.locId)) entry.hotspot = stop.locId;
+      if (sightings) {
+        const details = sightingDetails(stop);
+        entry.note = details.summary;
+        if (details.checklistUrl) entry.checklist = details.checklistUrl.split("/").pop();
+        if (p.mode === "find" && stop.visit) {
+          const v = stop.visit;
+          const time = at => new Date(at).toLocaleTimeString("en-US", { timeZone: p.timeZone, timeStyle: "short" });
+          entry.note += " · " + (v.reason || `Watch ${time(v.arrive)} – ${time(v.leave)} · ${v.cue}`);
+        }
+      } else {
+        const name = obs => obs.comName || obs.sciName || obs.speciesCode;
+        entry.score = stop.score;
+        entry.count = stop.species.size;
+        entry.targets = stop.targetMatches.map(name);
+        entry.unseen = abaRarestFirst(stop.liferSpecies, stop).slice(0, 20).map(name);
+        entry.recent = groupSpecies(stop).slice(0, 40).map(item => item.name);
+        entry.nearby = prioritizedNotableReports(stop, 12).map(name);
+        if (route) {
+          const rank = state.results.indexOf(stop);
+          if (state.resultOrder === "arrival" && rank >= 0) entry.rank = rank;
+          entry.extra = Math.round(stop.addedMinutes * 10) / 10;
+          entry.order = Math.round((stop.routeProgress ?? 1) * 10000);
+        }
+      }
+      return entry;
+    })
+  };
+  if (p.mode === "find") report.date = p.visitDate;
+  if (route) {
+    report.end = point(state.destination);
+    report.drive = Math.round(state.route.durationSeconds / 60);
+    report.pins = pins.map(pin => stops.findIndex(stop => stop.id === pin.id));
+    const itinerary = state.itinerary?.status === "ready" ? state.itinerary.route
+      : pins.length === 1 ? pins[0].viaRoute : null;
+    if (itinerary) report.pinnedDrive = Math.round(itinerary.durationSeconds / 60);
+    report.path = window.BirdtripReportLink.path(state.route.geometry.coordinates);
+    if (itinerary?.geometry) report.pinnedPath = window.BirdtripReportLink.path(itinerary.geometry.coordinates);
+  }
+  return report;
+}
+
+async function shareReport() {
+  if (!hasReportableSearch() || els.reportDialog.open) return;
+  const field = els.reportLink;
+  field.value = "";
+  els.reportLinkActions.hidden = true;
+  els.reportLinkStatus.textContent = "Preparing a link to these results…";
+  els.reportDialog.showModal();
+  const request = new AbortController();
+  els.reportDialog.addEventListener("close", () => request.abort(), { once: true });
+  try {
+    const snapshot = reportSnapshot();
+    if (snapshot.stops.length > 1000) throw new Error("Too many stops");
+    const result = await window.BirdtripReportLink.create(snapshot, state.config.tripSharing?.enabled, request.signal);
+    if (request.signal.aborted) return;
+    field.value = result.url;
+    els.reportPreview.href = result.url;
+    els.sendReportButton.hidden = !navigator.share;
+    els.reportLinkActions.hidden = false;
+    els.reportLinkStatus.textContent = result.stored
+      ? "The link expires after 90 days without a visit."
+      : "The report is in the link. If your messaging app cuts it off, send the HTML file instead.";
+    field.focus();
+    field.select();
+  } catch {
+    if (!request.signal.aborted) els.reportLinkStatus.textContent = "Couldn’t make a report link. Use Download HTML to share the file.";
+  }
+}
+
+async function sendReport(native) {
+  const field = els.reportLink;
+  try {
+    if (native) await navigator.share({ title: "Birdtrip report", url: field.value });
+    else await copyTextToClipboard(field.value);
+    els.reportLinkStatus.textContent = native ? "Report shared." : "Report link copied.";
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    field.focus();
+    field.select();
+    els.reportLinkStatus.textContent = "Copy the selected link to share this report.";
+  }
+}
+
 async function shareCurrentTrip() {
   if (!hasRunnableSearchInputs()) {
     setStatus("Nothing to share", "Add a route or area before creating a share link.");
@@ -4605,6 +4721,7 @@ function setBusy(isBusy) {
   const controls = [
     ...els.form.querySelectorAll("button, input, select, textarea"),
     els.shareTripButton,
+    els.shareReportButton,
     els.downloadReportButton,
     els.settingsButton,
     els.tripName,

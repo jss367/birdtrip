@@ -389,7 +389,11 @@
           <div class="results-actions" id="resultsActions" hidden>
             <button type="button" id="shareTripButton" class="ghost-button">
               <i data-lucide="share-2"></i>
-              Share
+              Share search
+            </button>
+            <button type="button" id="shareReportButton" class="ghost-button" aria-haspopup="dialog">
+              <i data-lucide="file-text"></i>
+              Share report
             </button>
             <button type="button" id="downloadReportButton" class="ghost-button">
               <i data-lucide="file-down"></i>
@@ -514,6 +518,23 @@
     </main>
   </div>
 
+  <dialog id="reportDialog" class="settings-modal" aria-labelledby="reportDialogTitle">
+    <form method="dialog" class="settings-modal-header">
+      <h2 id="reportDialogTitle">Share report</h2>
+      <button class="icon-button" aria-label="Close report sharing"><i data-lucide="x"></i></button>
+    </form>
+    <p>Anyone with the link can see these locations, stops and bird recommendations, including matches against your list. Your full list and account details stay private.</p>
+    <div id="reportLinkActions" hidden>
+      <label>Report link<input id="reportLink" readonly type="url"></label>
+      <div class="results-actions">
+        <button type="button" id="copyReportButton" class="ghost-button">Copy link</button>
+        <button type="button" id="sendReportButton" class="ghost-button">Share…</button>
+        <a id="reportPreview" target="_blank" rel="noopener noreferrer">Preview</a>
+      </div>
+    </div>
+    <small role="status" id="reportLinkStatus"></small>
+  </dialog>
+
   <dialog id="settingsModal" class="settings-modal" aria-labelledby="settingsModalTitle">
     <div class="settings-modal-header">
       <h2 id="settingsModalTitle">Settings</h2>
@@ -614,6 +635,7 @@
   <script defer src="./navigation-export.js"></script>
   <script defer src="./bird-lists.js"></script>
   <script defer src="./report-map.js"></script>
+  <script defer src="./report-link.js"></script>
   <script defer src="./app.js"></script>
 
 </body>

@@ -143,6 +143,23 @@ test("unknown and malformed slugs both read as expired", async () => {
   assert.equal(malformed.status, 404);
 });
 
+test("report links store a bounded data packet independent of search inputs", async () => {
+  setTripStore(fakeTripStore());
+  const post = data => fetch(baseUrl + "/api/trips", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data)
+  });
+  const data = { report: "v1.abc-123_DEF" };
+  const result = await post(data);
+  assert.equal(result.status, 201);
+  const { slug, path } = await result.json();
+  assert.equal(path, "/report.html#" + slug);
+  const response = await fetch(baseUrl + "/api/trips/" + slug);
+  assert.deepEqual((await response.json()).data, data);
+  assert.equal((await post({ ...data, token: "private" })).status, 400);
+  assert.equal((await post({ report: "<html>" })).status, 400);
+  assert.equal((await post({ report: "v1." + "x".repeat(97000) })).status, 413);
+});
+
 async function createTripsUntilLimited(makeHeaders) {
   let lastStatus = 0;
   for (let i = 0; i < 31; i += 1) {
