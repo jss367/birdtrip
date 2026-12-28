@@ -64,7 +64,15 @@ Live bird data uses the eBird API. Either:
 - paste an eBird API token into the app, or
 - start the server with `EBIRD_API_KEY=... npm start`.
 
-You can also import an eBird or iNaturalist CSV/TSV life list in the app. Imported common names, scientific names, and eBird species codes stay in the browser and highlight recent reports of species not on your list. The Seasonal Birds page reads the same list to mark seasonal specialties you haven't seen, and can filter to only those.
+### Compare stops with your bird lists
+
+Open **My lists** in the planner or Settings. Give each upload a name such as *Life List*, *Big Year 2026*, or *Birds photographed*. Import an eBird or iNaturalist CSV or TSV, or a text file with one species per line. Birdtrip matches common names, scientific names, and eBird species codes. Existing imports appear as **Life List**. You can rename, replace, or delete each list independently.
+
+In **Route** or **Area**, choose one list under **Compare against**. Stops with recent reports of species missing from that list get a ranking boost. Check **Only show stops with species missing from this list** to require a recent report at the stop itself. Nearby notable sightings alone do not qualify. Choose **None** to turn off comparisons while keeping your lists.
+
+Switching lists updates the stops already checked. Run the search again to look for additional matches. Saved trips keep their original ranking. **Seasons** uses the selected list and has its own filter for missing species.
+
+Birdtrip remembers your lists and selection in this browser and syncs them when signed in. Shared search links omit your lists and filter.
 
 ### ABA rarity codes
 
@@ -74,7 +82,7 @@ Stop details list unseen species rarest first and highlight one report of each C
 
 ## Sign-In (Optional)
 
-Signed-in users (Google) get their life list, target species, eBird API token, and search preferences remembered across browsers and devices. Sign-in is optional; anonymous use is unchanged.
+Signed-in users (Google) get their bird lists, target species, eBird API token, and search preferences remembered across browsers and devices. Sign-in is optional; anonymous use is unchanged.
 
 The feature is currently behind a `?auth=1` query-string flag while it's validated. Enable Supabase by setting `SUPABASE_URL` and `SUPABASE_ANON_KEY` (see `db/migrations/0001_profiles.sql` for the schema and `docs/plans/2026-05-23-user-accounts-design.md` for the design).
 

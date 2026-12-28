@@ -71,15 +71,14 @@
     }
   }
 
-  // The trip planner owns the life list (import, clear, and account sync) and
+  // The trip planner owns list selection, imports, and account sync and
   // caches it in its preferences; this page only reads that cache.
   function readLifeList() {
     try {
-      const lifeList = JSON.parse(window.localStorage.getItem(PREFS_KEY) || "{}")?.lifeList;
-      const species = Array.isArray(lifeList?.species) ? lifeList.species : [];
-      const displayNames = Array.isArray(lifeList?.displayNames) ? lifeList.displayNames : [];
-      const aliases = new Set(species.map(BS.normalizeSpeciesName).filter(Boolean));
-      return { species: aliases, count: aliases.size ? displayNames.length || aliases.size : 0 };
+      const collection = window.BirdLists.read(JSON.parse(window.localStorage.getItem(PREFS_KEY) || "{}")?.lifeList);
+      const lifeList = collection.lists.find(list => list.id === collection.activeId);
+      const species = new Set(lifeList?.species);
+      return { name: lifeList?.name, species, count: lifeList?.displayNames.length || species.size };
     } catch {
       return { species: new Set(), count: 0 };
     }
@@ -117,8 +116,9 @@
   function syncLifeList() {
     state.lifeList = readLifeList();
     els.unseenOnlyToggle.hidden = !hasLifeList();
+    els.unseenOnlyToggle.querySelector("span").textContent = `Only birds missing from ${state.lifeList.name || "my list"}`;
     els.unseenOnlyToggle.title = hasLifeList()
-      ? `Compared with the ${state.lifeList.count.toLocaleString()} species on the life list imported in the Trip Planner`
+      ? `Compared with the ${state.lifeList.count.toLocaleString()} species on ${state.lifeList.name}`
       : "";
   }
 
@@ -343,10 +343,14 @@
     return `<p class="seasonal-recent"><i data-lucide="radar"></i><span>Reported at ${places} ${near} in the last ${RECENT_DAYS} days.${latest}${top}</span></p>`;
   }
 
+  function listLabel() {
+    return state.lifeList.name === "Life List" ? "your life list" : escapeHtml(state.lifeList.name);
+  }
+
   function lifeListChipHtml(species, { showSeen = false } = {}) {
     if (!hasLifeList()) return "";
-    if (isUnseen(species)) return '<span class="stop-chip chip-lifer">Not on your life list</span>';
-    return showSeen ? '<span class="stop-chip chip-seen">On your life list</span>' : "";
+    if (isUnseen(species)) return `<span class="stop-chip chip-lifer">Not on ${listLabel()}</span>`;
+    return showSeen ? `<span class="stop-chip chip-seen">On ${listLabel()}</span>` : "";
   }
 
   function speciesCardHtml(place, data, lookup) {
@@ -412,17 +416,17 @@
 
   function lifeListSummaryHtml(specialties, seasons) {
     if (!hasLifeList()) {
-      return '<p class="seasonal-life-list-note">Import your life list in the <a href="./">Trip Planner</a> to see which of these birds you haven\'t seen yet.</p>';
+      return '<p class="seasonal-life-list-note">Select or import a list in the <a href="./">Trip Planner</a> to see which of these birds you haven\'t seen yet.</p>';
     }
     if (unseenOnly()) {
-      return '<p class="seasonal-life-list-note">Showing only birds that aren\'t on your life list.</p>';
+      return `<p class="seasonal-life-list-note">Showing only birds missing from ${listLabel()}.</p>`;
     }
     const birds = uniqueSpecialties(specialties, seasons);
     if (!birds.length) return "";
     const unseen = birds.filter(isUnseen).length;
     const birdsLabel = `${birds.length} seasonal ${birds.length === 1 ? "bird" : "birds"}`;
     const text = unseen
-      ? `<b>${unseen}</b> of these ${birdsLabel} ${unseen === 1 ? "isn't" : "aren't"} on your life list.`
+      ? `<b>${unseen}</b> of these ${birdsLabel} ${unseen === 1 ? "isn't" : "aren't"} on ${listLabel()}.`
       : "You've seen every seasonal bird shown here.";
     return `<p class="seasonal-life-list-note">${text}</p>`;
   }

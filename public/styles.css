@@ -722,9 +722,52 @@ select {
   text-transform: uppercase;
 }
 
+.list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent-strong);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+#manageLists {
+  border: none;
+  padding: 3px;
+  color: inherit;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#comparisonListGroup, #comparisonList, .life-list-import {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bird-list-row {
+  display: grid;
+  gap: 5px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.88rem;
+}
+
+.bird-list-row, #lifeListStatus, .chip-lifer, .seasonal-unseen-toggle {
+  overflow-wrap: anywhere;
+}
+
+.file-button:focus-within {
+  outline: 2px solid var(--accent);
+}
+
+.file-actions .delete-list {
+  color: #b91c1c;
+}
+
 .file-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 9px;
 }
 

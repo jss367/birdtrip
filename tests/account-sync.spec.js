@@ -716,3 +716,41 @@ for (const lockedField of ["targets", "recentDays"]) {
     await expect.poll(() => page.evaluate(() => localStorage.getItem(window.hiddenRecordKey))).toBeNull();
   });
 }
+
+test("keeping both sets of lists preserves separate species, selection and explicit None", async ({ page }) => {
+  await accountPage(page);
+  await expect.poll(() => page.evaluate(() => window.profileWrites.length)).toBeGreaterThan(0);
+  await page.evaluate(async () => {
+    window.birdtripAuth.upsertProfile = async patch => {
+      window.profileWrites.push(patch);
+      return { ok: true };
+    };
+    await window.flushProfileUpsert();
+    window.hydrateLifeListFromAccount({ life_list: { species: ["Duck"] } });
+    window.savePreferences();
+    window.birdtripAuth.getProfile = async () => ({
+      ...window.buildProfilePatch(), life_list: { species: ["Finch"] }, row_exists: true
+    });
+    window.merging = window.runMergeAndHydrate();
+  });
+  await page.locator("#authMergeList select").selectOption("keep-both");
+  await page.click("#authMergeConfirm");
+  const merged = await page.evaluate(async () => {
+    await window.merging;
+    await window.flushProfileUpsert();
+    return window.profileWrites.at(-1).life_list;
+  });
+  expect(merged.lists.map(l => l.species)).toEqual([["duck"], ["finch"]]);
+  expect(merged.activeId).toBe(merged.lists[0].id);
+  expect(merged.lists[1].id).not.toBe(merged.activeId);
+  await expect(page.locator("#comparisonList option")).toHaveText(["None", "Life List", "Life List (2)"]);
+  await page.selectOption("#comparisonList", "");
+  const deselected = await page.evaluate(async () => {
+    await window.flushProfileUpsert();
+    return window.profileWrites.at(-1).life_list;
+  });
+  expect(deselected).toEqual({ ...merged, activeId: "" });
+  await page.evaluate(() => window.clearStateOnSignOut());
+  await expect(page.locator("#comparisonList option")).toHaveCount(1);
+  await expect(page.locator(".bird-list-row")).toHaveCount(0);
+});
