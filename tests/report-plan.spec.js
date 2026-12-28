@@ -67,6 +67,26 @@ test("route budget skips expensive stops and updates directions independently of
   await expect(report.locator("body")).not.toContainText("TEST_TOKEN");
 });
 
+test("Google directions in the offline report respect the 3-waypoint limit", async ({ page }, testInfo) => {
+  await runRouteSearch(page);
+  // The stubbed search runs on OSM; export as if the search had used Google.
+  // eslint-disable-next-line no-undef
+  await page.evaluate(() => { state.params.mapProvider = "google"; });
+  const report = await exportReport(page, testInfo);
+  const directions = report.locator("#planDirections");
+  const note = report.locator("#planDirectionsLimit");
+  await expect(report.locator("#reportPlan .report-map-stop:visible")).toHaveCount(5);
+  await expect(directions).toBeHidden();
+  expect(await directions.getAttribute("href")).toBeNull();
+  await expect(note).toBeVisible();
+  await setSlider(report, "#planCount", 3);
+  await expect(note).toBeHidden();
+  await expect(directions).toBeVisible();
+  const href = await directions.getAttribute("href");
+  expect(href).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\//);
+  expect(new URL(href).searchParams.get("waypoints").split("|")).toHaveLength(3);
+});
+
 test("offline selection only credits target sightings at visible stops", async ({ page }, testInfo) => {
   await runAreaSearch(page);
   const names = await visibleOrder(page);

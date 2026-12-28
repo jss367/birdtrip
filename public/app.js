@@ -8632,6 +8632,7 @@ function buildReportPlan(isArea, maps = []) {
           : "We add individual detours in rank order and skip stops that exceed your budget. Birding time excludes travel. Directions visit selected stops in drive order."}</p>
         <p id="planPick" class="report-note" hidden>Top pick · <a></a></p>
         <p id="planEmpty" hidden>No stop fits this driving budget. Increase the limit or clear it to see more.</p>
+        ${isArea ? "" : '<p id="planDirectionsLimit" class="report-note" hidden>Google Maps links support at most 3 stops. Narrow the selection to get directions.</p>'}
       </div>
       ${buildReportMapMarkup(isArea, state.results, maps, true)}
       <div id="planOrder">${buildStopOrderBlock(isArea, state.results, true)}</div>
@@ -8686,9 +8687,15 @@ function initReportPlan(directions) {
     if (route) {
       const link = plan.querySelector("#planDirections");
       const stops = Array.from(selected, rank => route.stops[rank - 1]).sort((a, b) => a.progress - b.progress);
+      // Google Maps mobile links accept at most 3 waypoints (see
+      // navigation-export.js); beyond that it drops stops, so offer no link.
+      const tooMany = route.provider === "google" && stops.length > 3;
+      const note = plan.querySelector("#planDirectionsLimit");
+      if (note) note.hidden = !tooMany;
       if (link) {
-        link.hidden = !n;
-        link.href = directions([route.origin, ...stops, route.destination], route.provider);
+        link.hidden = !n || tooMany;
+        if (tooMany) link.removeAttribute("href");
+        else link.href = directions([route.origin, ...stops, route.destination], route.provider);
       }
     }
   }
