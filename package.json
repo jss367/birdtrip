@@ -4,6 +4,7 @@
   "private": true,
   "description": "A local route-corridor birding planner using OSM or Google Maps services with eBird.",
   "scripts": {
+    "postinstall": "node lib/install-aba-checklist.js",
     "start": "node server.js",
     "lint": "eslint .",
     "test": "node --test",
@@ -20,6 +21,7 @@
   },
   "dependencies": {
     "@photostructure/tz-lookup": "^11.8.0",
+    "fflate": "^0.8.4",
     "pg": "^8.23.0"
   }
 }

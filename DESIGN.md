@@ -60,7 +60,7 @@ The public endpoints are appropriate for local/personal use and demos. A product
   - Historic observations for a region on a date: `/v2/data/obs/{regionCode}/historic/{y}/{m}/{d}` (Seasonal Birds page only; three fixed dates per month of the previous calendar year estimate sampled-date occurrence, not complete-checklist frequency; raw responses are not cached, while bounded per-region aggregates are cached in memory for 24 hours).
   - Region name lookup: `/v2/ref/region/info/{regionCode}` (Seasonal Birds page; the region itself is inferred from the most specific region code on the nearest hotspot).
 
-- ABA Checklist codes (optional). When `ABA_CHECKLIST_CSV` names the CSV that aba.org publishes, the server adds `abaCode` (2 through 5) to observations from the three recent-observation endpoints above, matching by scientific name and then English name. Slashes, spuhs, hybrids, domestic types, and escapees get no code.
+- ABA Checklist codes. The npm install step downloads and verifies the checklist archive and saves its CSV outside `public/`. If the CSV is available at startup, the server adds `abaCode` (2 through 5) to observations from the three recent-observation endpoints above, matching by scientific name and then English name. Slashes, spuhs, hybrids, domestic types, and escapees get no code.
 
 The app accepts an API token in the UI and keeps it in tab-scoped session storage. It stores the token in browser local storage only when the user opts into remembering it. The server can also read `EBIRD_API_KEY` from the environment.
 

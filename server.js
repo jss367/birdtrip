@@ -50,8 +50,7 @@ const SHARED_TRIP_PAGE_PATTERN = /^\/t\/[A-Za-z0-9]{8,64}\/?$/;
 let tripStore = process.env.DATABASE_URL
   ? createTripStore({ connectionString: process.env.DATABASE_URL })
   : null;
-// Null unless ABA_CHECKLIST_CSV names a readable checklist; see lib/aba-checklist.js.
-let abaChecklist = loadAbaChecklist(process.env.ABA_CHECKLIST_CSV || "");
+let abaChecklist = loadAbaChecklist();
 const tripCreatesByIp = new Map();
 const cache = new Map();
 const pendingUpstreamRequests = new Map();

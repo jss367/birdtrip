@@ -36,13 +36,11 @@ DATABASE_URL=postgres://user:pass@host/db?sslmode=require
 
 Any managed Postgres works; Neon's free tier is a good fit since Render's free plan has no persistent disk. The app creates its own `trips` table on first use. If `DATABASE_URL` is unset, the share button falls back to long query-parameter links and everything else works unchanged. Shared trips that go unopened for 90 days are deleted automatically (swept opportunistically on writes — no cron needed).
 
-ABA rarity code badges are optional and need the ABA Checklist CSV, which you download from aba.org.
+### ABA rarity codes
 
-```sh
-ABA_CHECKLIST_CSV=/etc/secrets/ABA_Checklist.csv
-```
+`npm install` and `npm ci` download the ABA Checklist during the build, including on Render and in Docker. No extra configuration is needed. The server reads the local copy at startup and logs the version and species count.
 
-On Render, upload the CSV as a Secret File named `ABA_Checklist.csv`; Render mounts secret files at `/etc/secrets/<filename>`. With Docker, mount the file into the container and set the variable to its path. The server reads the file once at startup and logs the checklist version and species count, or the reason it could not load the file. Replace the file and restart when the ABA publishes a new version.
+If the download fails, installation keeps any existing copy. Without a copy, Birdtrip runs without badges. Run `npm run postinstall` and restart the server to retry, or rebuild the deployment. To update the pinned release, change the archive URL and SHA-256 checksum in `lib/install-aba-checklist.js`.
 
 ### Caching and rate limiting
 
