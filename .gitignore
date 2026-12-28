@@ -1,5 +1,4 @@
 node_modules/
 .env
 test-results/
-# The ABA Checklist is copyrighted; see README.md.
 ABA_Checklist*

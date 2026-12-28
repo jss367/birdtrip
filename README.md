@@ -70,13 +70,13 @@ You can also import an eBird or iNaturalist CSV/TSV life list in the app. Import
 
 Birdtrip can label species with their [ABA Checklist](https://www.aba.org/aba-checklist/) code, which rates how hard a species is to find across the US and Canada. In a stop's details, Codes 2 through 5 appear as a badge next to nearby notable reports and unseen species. One report of each Code 3, 4, or 5 species is listed first among the notable reports, and unseen species are listed rarest first. Stops outside the US, Canada, and Saint-Pierre and Miquelon show no codes.
 
-The checklist is copyrighted and its notice forbids reproducing it without the American Birding Association's written permission, so this repository does not include it. To turn the badges on, download the CSV from the ABA Checklist page and point the server at it:
+To turn the badges on, download the CSV from the ABA Checklist page and point the server at it:
 
 ```sh
 ABA_CHECKLIST_CSV=/path/to/ABA_Checklist-8.19.csv npm start
 ```
 
-Get the ABA's permission before turning this on for a public site, and do not commit the file. Without the setting, the app works as before and shows no codes.
+Without the setting, the app works as before and shows no codes.
 
 ## Sign-In (Optional)
 

@@ -11,8 +11,7 @@ const {
   parseAbaChecklist
 } = require("../lib/aba-checklist.js");
 
-// Invented species in the layout of the CSV that aba.org publishes. The real
-// checklist is copyrighted and may not be reproduced, so no row of it is here.
+// Invented species in the layout of the CSV that aba.org publishes.
 const CHECKLIST_CSV = [
   ',"Version 9.99 - 01/2099 - 9 species - Notice text, with commas.',
   'A second line inside the same quoted cell.",,,,',

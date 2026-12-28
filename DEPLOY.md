@@ -36,7 +36,7 @@ DATABASE_URL=postgres://user:pass@host/db?sslmode=require
 
 Any managed Postgres works; Neon's free tier is a good fit since Render's free plan has no persistent disk. The app creates its own `trips` table on first use. If `DATABASE_URL` is unset, the share button falls back to long query-parameter links and everything else works unchanged. Shared trips that go unopened for 90 days are deleted automatically (swept opportunistically on writes — no cron needed).
 
-ABA rarity code badges are optional and need the ABA Checklist CSV, which is not in this repository because the ABA forbids reproducing it without written permission. Get that permission before enabling the badges on a public site.
+ABA rarity code badges are optional and need the ABA Checklist CSV, which you download from aba.org.
 
 ```sh
 ABA_CHECKLIST_CSV=/etc/secrets/ABA_Checklist.csv
