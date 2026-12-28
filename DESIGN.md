@@ -60,6 +60,8 @@ The public endpoints are appropriate for local/personal use and demos. A product
   - Historic observations for a region on a date: `/v2/data/obs/{regionCode}/historic/{y}/{m}/{d}` (Seasonal Birds page only; three fixed dates per month of the previous calendar year estimate sampled-date occurrence, not complete-checklist frequency; raw responses are not cached, while bounded per-region aggregates are cached in memory for 24 hours).
   - Region name lookup: `/v2/ref/region/info/{regionCode}` (Seasonal Birds page; the region itself is inferred from the most specific region code on the nearest hotspot).
 
+- ABA Checklist codes (optional). When `ABA_CHECKLIST_CSV` names the CSV that aba.org publishes, the server adds `abaCode` (2 through 5) to observations from the three recent-observation endpoints above, matching by scientific name and then English name. The repository does not include the checklist because its notice forbids reproduction. Slashes, spuhs, hybrids, domestic types, and escapees get no code.
+
 The app accepts an API token in the UI and keeps it in tab-scoped session storage. It stores the token in browser local storage only when the user opts into remembering it. The server can also read `EBIRD_API_KEY` from the environment.
 
 ## Search Modes
@@ -158,7 +160,8 @@ components enabled for the whole search:
 - Personal value: up to 15 raw points when targets or an imported list exist.
 
 Nearby notable reports are displayed as alerts and do not generically increase
-destination quality. Species absent from an imported list are described as
+destination quality. ABA codes label species and order the notable and
+unseen lists at stops in the US and Canada; they do not change any score. Species absent from an imported list are described as
 “unseen recent reports,” not “likely lifers.” Scores saved under the older model
 remain labeled legacy scores and are not silently recalculated.
 

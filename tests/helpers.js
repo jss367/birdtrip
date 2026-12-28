@@ -15,7 +15,7 @@ async function runAreaSearch(page, { maxStops = 5, beforeSubmit } = {}) {
   await expect(page.locator(".stop-card")).toHaveCount(maxStops, { timeout: 15000 });
 }
 
-async function runRouteSearch(page, { maxStops = 5 } = {}) {
+async function runRouteSearch(page, { maxStops = 5, beforeSubmit } = {}) {
   await stubApis(page);
   await page.goto("/");
   await page.click("#settingsButton");
@@ -24,6 +24,7 @@ async function runRouteSearch(page, { maxStops = 5 } = {}) {
   await page.fill("#origin", "Test Center, Barcelona");
   await page.fill("#destination", "Test East, Barcelona");
   await page.fill("#maxStops", String(maxStops));
+  if (beforeSubmit) await beforeSubmit();
   await page.click('button[type="submit"]');
   await expect(page.locator(".stop-card")).toHaveCount(maxStops, { timeout: 15000 });
 }

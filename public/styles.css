@@ -2496,6 +2496,31 @@ button.stop-chip {
   line-height: 1.35;
 }
 
+.aba-code-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  margin-left: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: var(--panel-soft);
+  color: var(--muted-strong);
+  font-size: 0.65rem;
+  font-weight: 900;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.aba-code-3,
+.aba-code-4,
+.aba-code-5 {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-strong);
+}
+
 .unseen-nearby-badge {
   display: inline-flex;
   align-items: center;

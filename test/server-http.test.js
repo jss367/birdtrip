@@ -5,7 +5,8 @@ const net = require("node:net");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
-const { server } = require("../server.js");
+const { server, setAbaChecklist } = require("../server.js");
+const { parseAbaChecklist } = require("../lib/aba-checklist.js");
 
 let port;
 
@@ -197,4 +198,34 @@ test("finder uses the origin time zone, limits checklist data, and keeps eBird t
   assert.equal(tides.station.name, "Quivira Basin");
   assert.equal(tides.events.length, 1);
   for (const call of calls) assert.equal(call.key, call.hostname === "api.ebird.org" ? "test" : undefined);
+});
+
+test("eBird observation endpoints attach ABA codes only when a checklist is loaded", async (t) => {
+  const request = global.fetch;
+  const upstream = [
+    { comName: "Common Testbird", sciName: "Fixturus communis" },
+    { comName: "Rare Testbird", sciName: "Fixturus rarus" }
+  ];
+  t.mock.method(global, "fetch", async () => Response.json(upstream));
+  t.after(() => setAbaChecklist(null));
+  const paths = [
+    "ebird/recent?lat=47.61&lng=-122.33",
+    "ebird/notable?lat=47.61&lng=-122.33",
+    "ebird/hotspot-recent?locId=L987654"
+  ];
+  async function codes(path) {
+    const response = await request(`http://127.0.0.1:${port}/api/${path}`, { headers: { "x-ebird-api-token": "test" } });
+    assert.equal(response.status, 200, path);
+    return (await response.json()).map((obs) => obs.abaCode);
+  }
+
+  for (const path of paths) assert.deepEqual(await codes(path), [undefined, undefined], path);
+
+  setAbaChecklist(parseAbaChecklist([
+    ",Common Testbird,,Fixturus communis,COTE,1",
+    ",Rare Testbird,,Fixturus rarus,RATE,3"
+  ].join("\n")));
+  // The upstream responses are now cached; codes are added per response, so
+  // the cached copies must still come back annotated.
+  for (const path of paths) assert.deepEqual(await codes(path), [undefined, 3], path);
 });
