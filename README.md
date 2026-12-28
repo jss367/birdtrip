@@ -66,17 +66,11 @@ Live bird data uses the eBird API. Either:
 
 You can also import an eBird or iNaturalist CSV/TSV life list in the app. Imported common names, scientific names, and eBird species codes stay in the browser and highlight recent reports of species not on your list. The Seasonal Birds page reads the same list to mark seasonal specialties you haven't seen, and can filter to only those.
 
-### ABA rarity codes (optional)
+### ABA rarity codes
 
-Birdtrip can label species with their [ABA Checklist](https://www.aba.org/aba-checklist/) code, which rates how hard a species is to find across the US and Canada. In a stop's details, Codes 2 through 5 appear as a badge next to nearby notable reports and unseen species. One report of each Code 3, 4, or 5 species is listed first among the notable reports, and unseen species are listed rarest first. Stops outside the US, Canada, and Saint-Pierre and Miquelon show no codes.
+Birdtrip downloads the [ABA Checklist](https://www.aba.org/aba-checklist/) automatically during installation. Codes 2 through 5 appear next to nearby notable reports and unseen species at stops in the US, Canada, and Saint-Pierre and Miquelon. They describe rarity across the ABA Area.
 
-To turn the badges on, download the CSV from the ABA Checklist page and point the server at it:
-
-```sh
-ABA_CHECKLIST_CSV=/path/to/ABA_Checklist-8.19.csv npm start
-```
-
-Without the setting, the app works as before and shows no codes.
+Stop details list unseen species rarest first and highlight one report of each Code 3, 4, or 5 species at the top of the notable reports. Codes do not affect stop scores.
 
 ## Sign-In (Optional)
 
