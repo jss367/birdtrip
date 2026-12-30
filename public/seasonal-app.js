@@ -77,7 +77,7 @@
     try {
       const collection = window.BirdLists.read(JSON.parse(window.localStorage.getItem(PREFS_KEY) || "{}")?.lifeList);
       const lifeList = collection.lists.find(list => list.id === collection.activeId);
-      const species = new Set(lifeList?.species);
+      const species = window.BirdLists.seen(lifeList);
       return { name: lifeList?.name, species, count: lifeList?.displayNames.length || species.size };
     } catch {
       return { species: new Set(), count: 0 };

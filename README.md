@@ -98,6 +98,10 @@ In **Route** or **Area**, choose one list under **Compare against**. Stops where
 
 To judge that, Birdtrip reads up to four recent complete checklists, at most one per day, at the top-ranked stops. The stop then shows how often each missing species turned up, such as *Clark's Grebe on 3 of 3 recent checklists*. Species found on most checklists count for much more than a single old report. The counts describe recent visits and cannot promise a sighting. Stops without a checklist sample rank on their recent reports alone.
 
+Lists can use names that eBird has since changed. Birdtrip matches renamed species, such as *Gray Jay* and *Canada Jay*. When eBird has split a species, an old name such as *Willet* could mean any of the new ones, so Birdtrip treats Prairie Willet and Saltmarsh Willet as already seen. **My lists** shows which names are affected. To compare exactly, use the current name in your file and replace the list. Names that eBird kept for one of the new species match only that species.
+
+The table of old names comes from eBird's taxonomies since 2017. After eBird's yearly update, run `npm run build:names` and commit `public/old-names.js`.
+
 Switching lists updates the stops already checked. Run the search again to look for additional matches. Saved trips keep their original ranking. **Seasons** uses the selected list and has its own filter for missing species.
 
 Birdtrip remembers your lists and selection in this browser and syncs them when signed in. Shared search links omit your lists and filter.

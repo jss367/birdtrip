@@ -47,5 +47,38 @@
     return { ...local, lists };
   }
 
-  root.BirdLists = { read, uniqueName, combine };
+  // eBird has dropped hyphens from some names, and other lists never had them.
+  function nameKey(name) {
+    return name.replaceAll("-", " ");
+  }
+
+  function currentNames(key) {
+    return Object.hasOwn(root.BirdtripOldNames, key) ? root.BirdtripOldNames[key] : [];
+  }
+
+  // Names on the list that eBird has since split into several species. The
+  // list can't say which one was seen. Naming any of them settles it.
+  function splitNames(list) {
+    const names = new Set((list?.species || []).map(nameKey));
+    const splits = new Map();
+    for (const name of names) {
+      const now = currentNames(name);
+      // Common and scientific names of one bird lead to the same species.
+      if (now.length > 1 && !splits.has(now.join()) && !now.some(item => names.has(nameKey(item.toLowerCase())))) {
+        splits.set(now.join(), { name, now });
+      }
+    }
+    return [...splits.values()];
+  }
+
+  // Everything to treat as already seen: the list itself, renamed species under
+  // their new names, and every species an unsettled old name could mean.
+  function seen(list) {
+    const names = new Set((list?.species || []).flatMap(name => [name, nameKey(name)]));
+    const renamed = [...names].map(currentNames).filter(now => now.length === 1).flat();
+    for (const name of [...renamed, ...splitNames(list).flatMap(item => item.now)]) names.add(nameKey(name.toLowerCase()));
+    return names;
+  }
+
+  root.BirdLists = { read, uniqueName, combine, nameKey, splitNames, seen };
 })(window);
