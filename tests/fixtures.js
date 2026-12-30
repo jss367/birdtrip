@@ -130,6 +130,7 @@ async function stubApis(page) {
     const url = new URL(route.request().url());
     route.fulfill({ json: recentFor(url.searchParams.get("locId")) });
   });
+  await page.route("**/api/weather-alerts**", (route) => route.fulfill({ json: { alerts: [], covered: 0, failed: 0 } }));
   await page.route("**/api/ebird/notable**", (route) => {
     // Honor lat/lng/dist exactly as the real eBird API would: route mode
     // assigns the raw response per candidate with no client-side distance

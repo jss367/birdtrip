@@ -16,6 +16,12 @@ Choose **Download HTML** after a Route or Area search. Open the file in a browse
 
 For routes, set **Extra driving (min)** to limit the combined estimated detours. Birdtrip considers the exported stops in rank order, skips any that would exceed the remaining allowance and opens directions in drive order. The estimate sums individual detours. Shared roads and traffic can change the actual drive. Any itinerary pinned before download stays available separately.
 
+## Weather alerts
+
+After a Route or Area search in the US, Birdtrip checks the [National Weather Service](https://www.weather.gov/documentation/services-web-api) for active watches, warnings and advisories. Route checks cover the start, the destination, up to ten points along the drive and the top ten stops. Each alert shows when it applies, in local time there, and which parts of the trip it covers. Loading a saved trip checks again.
+
+The Birdtrip server sends these locations, rounded to about 100 m, to the National Weather Service. Alerts do not change the ranking. Downloaded reports keep the alerts from the moment they were made. Outside the US, Birdtrip shows no weather information.
+
 ## Find this bird
 
 Choose **Find this bird**, enter a starting point and species, and set the date, earliest departure and latest return. Use the sample button to try a Snowy Plover outing from San Diego tomorrow morning. Each result is a separate round trip. Select its name to locate it on the map.

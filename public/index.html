@@ -307,6 +307,14 @@
         <p id="progressMessage">Enter a route and run a search.</p>
       </section>
 
+      <section class="warning weather-panel" id="weatherPanel" role="status" hidden>
+        <div class="warning-heading">
+          <i data-lucide="cloud-alert"></i>
+          <span>Weather alerts</span>
+        </div>
+        <div id="weatherMessage"></div>
+      </section>
+
       <section class="warning" id="warningPanel" role="status" hidden>
         <div class="warning-heading">
           <i data-lucide="triangle-alert"></i>
@@ -628,6 +636,7 @@
        auth.init() before the SDK ran and permanently disable sign-in. -->
   <script defer src="./ranking.js"></script>
   <script defer src="./timing.js"></script>
+  <script defer src="./weather.js"></script>
   <script defer src="./aba-codes.js"></script>
   <script defer src="./finder.js"></script>
   <script defer src="./finder-view.js"></script>
