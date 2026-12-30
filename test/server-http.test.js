@@ -160,6 +160,22 @@ test("finder validates dates, coordinates and checklist queries before upstream 
   }
 });
 
+test("weather alerts validate points and pass on what the weather service reports", async (t) => {
+  const request = global.fetch;
+  const calls = [];
+  t.mock.method(global, "fetch", async (url, options) => {
+    calls.push({ url: String(url), headers: options.headers });
+    return Response.json({ features: [] });
+  });
+  const get = (query) => request(`http://127.0.0.1:${port}/api/weather-alerts?${query}`, { headers: { "x-ebird-api-token": "test" } });
+  for (const query of ["", "point=1", "point=-117,95", Array(25).fill("point=-117,32").join("&")]) assert.equal((await get(query)).status, 400, query);
+  assert.deepEqual(calls, []);
+  const response = await get("point=-117.16114,32.71572");
+  assert.deepEqual(await response.json(), { alerts: [], covered: 1, failed: 0 });
+  assert.equal(calls[0].url, "https://api.weather.gov/alerts/active?point=32.716,-117.161");
+  assert.equal(calls[0].headers["x-ebirdapitoken"], undefined);
+});
+
 test("finder uses the origin time zone, limits checklist data, and keeps eBird tokens off NOAA requests", async (t) => {
   const today = new Date().toISOString().slice(0, 10);
   const request = global.fetch;

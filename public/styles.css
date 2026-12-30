@@ -2668,8 +2668,29 @@ button.stop-chip {
   height: 16px;
 }
 
-#warningPanel p {
+.weather-panel ul {
   margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.weather-panel li + li {
+  margin-top: 6px;
+}
+
+.weather-panel li small {
+  display: block;
+}
+
+.weather-panel a {
+  color: inherit;
+  font-weight: 800;
+}
+
+.weather-panel ul,
+.weather-panel p,
+#warningPanel p {
+  margin-top: 6px;
+  margin-bottom: 0;
   color: #70450f;
   font-size: 0.86rem;
 }

@@ -29,6 +29,7 @@ const state = {
   itinerary: null,
   itineraryRequestId: 0,
   warnings: [],
+  weather: null,
   params: null,
   origin: null,
   destination: null,
@@ -150,6 +151,8 @@ const els = {
   birdLists: document.querySelector("#birdLists"),
   originError: document.querySelector("#originError"),
   destinationError: document.querySelector("#destinationError"),
+  weatherPanel: document.querySelector("#weatherPanel"),
+  weatherMessage: document.querySelector("#weatherMessage"),
   warningPanel: document.querySelector("#warningPanel"),
   warningMessage: document.querySelector("#warningMessage"),
   report: document.querySelector("#report"),
@@ -2492,6 +2495,7 @@ function restoreTripState(trip) {
   renderWarnings();
   renderReport();
   renderInsights();
+  loadWeatherAlerts();
   restoreSelectedStop();
   if (window.lucide) window.lucide.createIcons();
 }
@@ -2940,6 +2944,7 @@ function clearResults() {
   state.itineraryRequestId += 1;
   state.params = null;
   state.warnings = [];
+  clearWeatherAlerts();
   state.currentLocation = null;
   if (state.mapAdapter) state.mapAdapter.clear();
   clearFieldErrors();
@@ -3002,6 +3007,7 @@ async function runSearch(options = {}) {
       await runRouteSearch(params);
     }
     applyPendingSharedPins();
+    loadWeatherAlerts();
     state.searchUrl = buildShareUrl({ autoRun: true });
     if (!preserveSharedUrl) replaceHistoryUrl(state.searchUrl);
   } catch (error) {
@@ -4679,6 +4685,7 @@ function clearSearchArtifacts() {
   state.itinerary = null;
   state.itineraryRequestId += 1;
   state.warnings = [];
+  clearWeatherAlerts();
   state.route = null;
   state.routeName = "";
   state.origin = null;
@@ -5838,6 +5845,59 @@ function renderWarnings() {
   if (!state.warnings.length) return clearWarning();
   els.warningMessage.textContent = state.warnings.join(" ");
   els.warningPanel.hidden = false;
+}
+
+// Weather is extra: load it after the results, and never hold up a search.
+async function loadWeatherAlerts() {
+  clearWeatherAlerts();
+  const params = state.params;
+  const route = params?.mode === "route" && state.route?.geometry?.coordinates ? state.route : null;
+  const center = params?.mode === "area" ? state.areaCenter : null;
+  if (!route && !center) return;
+  const stops = displayOrderedResults();
+  const points = route ? window.BirdtripWeather.routePoints(route, stops) : window.BirdtripWeather.areaPoints(center, stops);
+  let result;
+  try {
+    result = await apiJson(`/api/weather-alerts?${new URLSearchParams(points.map(({ lat, lng }) => ["point", `${lng.toFixed(3)},${lat.toFixed(3)}`]))}`);
+  } catch {
+    result = { failed: points.length };
+  }
+  if (state.params !== params) return;
+  state.weather = {
+    points,
+    alerts: Array.isArray(result?.alerts) ? result.alerts : [],
+    failed: Number(result?.failed) || 0
+  };
+  renderWeatherAlerts();
+  // The page's own print view was built before the alerts arrived.
+  if (state.weather.alerts.length || state.weather.failed) renderReport();
+}
+
+function clearWeatherAlerts() {
+  state.weather = null;
+  renderWeatherAlerts();
+}
+
+function weatherAlertsMarkup() {
+  const weather = state.weather;
+  if (!weather) return "";
+  const { when, where, forecastUrl } = window.BirdtripWeather;
+  const items = weather.alerts.slice(0, 6).map((alert) => `<li>
+    <a href="${escapeHtml(forecastUrl(alert, weather.points))}" target="_blank" rel="noreferrer">${escapeHtml(alert.event)}</a>, ${escapeHtml(when(alert))}
+    <small>Covers ${escapeHtml(where(alert, weather.points))}</small>
+  </li>`).join("");
+  const more = weather.alerts.length - 6;
+  const notes = [
+    more > 0 ? `${more} more ${pluralize("alert", more)} not shown.` : "",
+    weather.failed ? `Alerts could not be checked at ${weather.failed} of ${weather.points.length} places. Check weather.gov before you go.` : ""
+  ].filter(Boolean).join(" ");
+  return `${items ? `<ul>${items}</ul>` : ""}${notes ? `<p>${escapeHtml(notes)}</p>` : ""}`;
+}
+
+function renderWeatherAlerts() {
+  const markup = weatherAlertsMarkup();
+  els.weatherMessage.innerHTML = markup;
+  els.weatherPanel.hidden = !markup;
 }
 
 function clearWarning() {
@@ -8615,9 +8675,11 @@ function buildReportMarkup(standalone = false, maps = []) {
     if (interactive) itinerary = `<details><summary>Original pinned itinerary (${orderedStops.length})</summary>${itinerary}</details>`;
   }
   const plan = interactive ? buildReportPlan(isArea, maps) : "";
+  const weatherMarkup = weatherAlertsMarkup();
   return `
     <h1>Birdtrip ${isArea ? "Area" : "Trip"} Report</h1>
     <p class="report-sub">${escapeHtml(state.routeName || "")} · Generated ${escapeHtml(generated)}</p>
+    ${weatherMarkup ? `<h2>Weather alerts</h2>${weatherMarkup}<p class="report-note">Alerts as of when this report was made. Check weather.gov before you go.</p>` : ""}
     ${plan}
     ${paramsBlock}
     ${summaryBlock}

@@ -103,6 +103,7 @@ async function stubApis(page) {
     const q = new URL(route.request().url()).searchParams.get("q") || "";
     route.fulfill({ json: q.includes("East") ? [ROUTE_END] : GEOCODE });
   });
+  await page.route("**/api/weather-alerts**", (route) => route.fulfill({ json: { alerts: [], covered: 0, failed: 0 } }));
   await page.route((url) => url.pathname === "/api/route", (route) => route.fulfill({ json: BASE_ROUTE }));
   await page.route((url) => url.pathname === "/api/route-via", (route) => {
     // Detour proportional to area distance: addedMinutes = 60 * d/25, so route
