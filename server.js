@@ -4,10 +4,10 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const timeZoneAt = require("@photostructure/tz-lookup");
-const { MAX_POINTS: MAX_WEATHER_POINTS, weatherAlerts } = require("./lib/weather-alerts");
 const { validDate, checklistSample, tidePredictions } = require("./lib/find-bird");
 const { createTripStore, SLUG_PATTERN } = require("./lib/trip-store");
 const { annotateObservations, loadAbaChecklist } = require("./lib/aba-checklist");
+const { MAX_POINTS: MAX_WEATHER_POINTS, weatherAlerts } = require("./lib/weather-alerts");
 
 const PORT = Number(process.env.PORT || 4177);
 const PUBLIC_DIR = path.join(__dirname, "public");
