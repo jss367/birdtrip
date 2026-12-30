@@ -841,6 +841,32 @@ async function loadTaxonomy(token) {
   }
 }
 
+// Subspecies, forms and intergrades have codes of their own on checklists.
+// Maps each of them to the species it counts as.
+let reportAsCache = null;
+let reportAsPromise = null;
+
+async function loadReportAs(token) {
+  if (reportAsCache) return reportAsCache;
+  reportAsPromise ||= (async () => {
+    const endpoint = new URL("https://api.ebird.org/v2/ref/taxonomy/ebird");
+    endpoint.searchParams.set("fmt", "json");
+    endpoint.searchParams.set("cat", "issf,form,intergrade,domestic");
+    const headers = token ? { "x-ebirdapitoken": String(token) } : {};
+    const data = await fetchJson(endpoint.toString(), headers, { timeoutMs: UPSTREAM_TIMEOUT_MS, cache: false });
+    if (!Array.isArray(data)) throw new Error("eBird taxonomy response was not a list");
+    reportAsCache = new Map(data
+      .filter((item) => item?.speciesCode && item.reportAs)
+      .map((item) => [item.speciesCode, item.reportAs]));
+    return reportAsCache;
+  })();
+  try {
+    return await reportAsPromise;
+  } finally {
+    reportAsPromise = null;
+  }
+}
+
 function searchTaxonomy(taxonomy, query, limit = 12) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return [];
@@ -1262,14 +1288,16 @@ async function handleApi(req, res, url) {
       const speciesCode = url.searchParams.get("speciesCode") || "";
       const today = url.searchParams.get("today") || "";
       const back = Number(url.searchParams.get("back"));
-      if (!/^L\d+$/.test(locId) || !/^[a-z0-9]+$/i.test(speciesCode)
+      if (!/^L\d+$/.test(locId) || !/^[a-z0-9]*$/i.test(speciesCode)
           || !validDate(today) || Math.abs(Date.parse(today) - Date.now()) > 2 * 86400000
           || !Number.isInteger(back) || back < 1 || back > 30) {
-        return sendError(res, 400, "Expected a location, species code, local date and recent window");
+        return sendError(res, 400, "Expected a location, local date, recent window and optional species code");
       }
       const get = (endpoint) => fetchJson(endpoint, { "x-ebirdapitoken": String(token) }, { timeoutMs: 3500 });
       try {
-        return sendJson(res, 200, await checklistSample({ locId, speciesCode, today, back, get }));
+        return sendJson(res, 200, await checklistSample({
+          locId, speciesCode, today, back, get, reportAs: await loadReportAs(token)
+        }));
       } catch {
         return sendError(res, 502, "Checklist sample unavailable");
       }

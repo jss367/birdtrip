@@ -118,6 +118,23 @@ test("checklist sample includes complete visits with and without target, one per
   ] });
 });
 
+test("a sample without a species lists what each visit found, with subspecies under their species", async () => {
+  const get = async (url) => {
+    if (url.includes("/lists/")) return ["18", "19"].map((d) => ({ subId: "S" + d, locId: "L1", isoObsDate: "2026-12-" + d }));
+    const subId = url.split("/").pop();
+    return { subId, locId: "L1", allObsReported: true, userDisplayName: "Person", obs: subId === "S19"
+      ? [{ speciesCode: "foxsp2", howManyStr: "2" }, { speciesCode: "foxspa", howManyStr: "3" }, { speciesCode: "clagre" }]
+      : [{ speciesCode: "foxsp2", howManyStr: "2" }] };
+  };
+  const request = { locId: "L1", back: 7, today: "2026-12-19", get, reportAs: new Map([["foxsp2", "foxspa"]]) };
+  assert.deepEqual(await checklistSample(request), { partial: false, visits: [
+    { date: "2026-12-19", species: ["foxspa", "clagre"] },
+    { date: "2026-12-18", species: ["foxspa"] }
+  ] });
+  const { visits } = await checklistSample({ ...request, speciesCode: "foxspa" });
+  assert.deepEqual(visits.map(({ found, count }) => [found, count]), [[true, 3], [true, 2]]);
+});
+
 test("a missing checklist and an out-of-window submission never become misses", async () => {
   let calls = 0;
   const get = async (url) => {

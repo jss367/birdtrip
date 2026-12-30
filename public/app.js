@@ -79,6 +79,9 @@ const MAX_ROUTE_UNSEEN_PROBES = 10;
 // Rescued target hotspots are shortlisted ahead of everything else, so cap
 // them at half the evidence budget to leave room for the best general stops.
 const MAX_TARGET_RESCUE_HOTSPOTS = MAX_EVIDENCE_HOTSPOTS / 2;
+// Each sampled stop costs up to five eBird requests.
+const MAX_CHECKLIST_STOPS = 20;
+const CHECKLIST_BATCH = 4;
 const SESSION_TOKEN_KEY = "birdtripEbirdApiToken";
 
 const els = {
@@ -2391,7 +2394,9 @@ function serializeCandidate(candidate) {
     activityObserved: candidate.activityObserved,
     discoverySources: candidate.discoverySources,
     evidence,
+    checklists: candidate.checklists,
     scoreParts: candidate.scoreParts,
+    scoreMaxima: candidate.scoreMaxima,
     scoringVersion: candidate.scoringVersion,
     enabledScoreParts: candidate.enabledScoreParts,
     scoredWithLifeList: candidate.scoredWithLifeList,
@@ -2567,7 +2572,9 @@ function hydrateCandidate(candidate) {
       ? candidate.liferSpecies.filter(isObjectRecord)
       : [],
     routeDistanceKm: Number.isFinite(candidate.routeDistanceKm) ? candidate.routeDistanceKm : 0,
+    checklists: cleanChecklistVisits(candidate.checklists),
     scoreParts,
+    scoreMaxima: isObjectRecord(candidate.scoreMaxima) ? candidate.scoreMaxima : undefined,
     scoredWithLifeList,
     // Rebuild balance inputs from scoreParts for trips saved before these
     // fields existed; saves that carried them win via the fallbacks.
@@ -3199,6 +3206,7 @@ async function runRouteSearch(params) {
   // utility ties break by candidate ID, exactly as compareByRankUtility
   // does, so the pool and the visible ranking cannot diverge at ties.
   scoreCandidates(eligible, params);
+  await sampleTopChecklists(eligible, params);
   eligible.sort(compareByRankUtility);
   const balanceUtilities = BALANCE_LEVELS
     .map((level) => (candidate) => (Number(candidate.birdPoints) || 0)
@@ -3285,6 +3293,8 @@ async function runAreaSearch(params) {
 
   setStatus("Adding notable birds", "Checking recent notable reports for the strongest area matches.");
   await addAreaNotableObservations(practical, params);
+  scoreCandidates(practical, params);
+  await sampleTopChecklists(practical, params);
   state.balanceLocked = false;
   state.candidatePool = practical;
   applyLifeListToCurrentResults();
@@ -3702,7 +3712,10 @@ function reportSnapshot() {
         entry.score = stop.score;
         entry.count = stop.species.size;
         entry.targets = stop.targetMatches.map(name);
-        entry.unseen = abaRarestFirst(stop.liferSpecies, stop).slice(0, 20).map(name);
+        entry.unseen = orderedUnseenSpecies(stop).slice(0, 20).map((obs) => {
+          const found = checklistHitsText(stop, obs);
+          return found ? `${name(obs)} (${found})` : name(obs);
+        });
         entry.recent = groupSpecies(stop).slice(0, 40).map(item => item.name);
         entry.nearby = prioritizedNotableReports(stop, 12).map(name);
         if (route) {
@@ -6454,6 +6467,70 @@ function orderRoutingCandidates(candidates, params) {
   return ordered;
 }
 
+function cleanChecklistVisits(visits) {
+  if (!Array.isArray(visits)) return undefined;
+  return visits.filter((visit) => isObjectRecord(visit) && Array.isArray(visit.species));
+}
+
+// Checks how often each reported species turned up on recent complete
+// checklists, best-ranked stops first. A sample can move a stop down and let
+// another in, so keep going until every visible stop has been checked or the
+// limit is reached.
+async function sampleTopChecklists(candidates, params) {
+  if (!params.lifeList?.size) return;
+  const limit = Math.min(MAX_CHECKLIST_STOPS, params.maxStops + 5);
+  let checked = 0;
+  let failed = 0;
+  let blocked = false;
+  while (checked < limit && !blocked) {
+    const batch = candidates.filter(matchesListFilter).sort(compareByRankUtility).slice(0, params.maxStops)
+      .filter((stop) => stop.liferSpecies.length && !stop.checklists && !stop.checklistsFailed)
+      .slice(0, Math.min(CHECKLIST_BATCH, limit - checked));
+    if (!batch.length) break;
+    setStatus("Checking recent checklists", `Seeing how often the birds missing from your list turn up at stops ${checked + 1}-${checked + batch.length}.`);
+    await Promise.all(batch.map(async (stop) => {
+      try {
+        const sample = await apiJson("/api/ebird/checklist-sample?" + new URLSearchParams({
+          locId: stop.locId, back: params.recentDays, today: localDateStamp()
+        }), { token: params.token, background: true });
+        const visits = cleanChecklistVisits(sample?.visits);
+        if (!visits) throw new Error("Unexpected checklist sample");
+        // Keep only what this stop's own species list can use.
+        const reported = new Set(stop.observations.map((obs) => obs.speciesCode));
+        stop.checklists = visits.map(({ date, species }) => ({
+          date, species: species.filter((code) => reported.has(code))
+        }));
+      } catch (error) {
+        stop.checklistsFailed = true;
+        failed += 1;
+        if ([401, 403, 429].includes(error.status)) blocked = true;
+      }
+    }));
+    checked += batch.length;
+    scoreCandidates(candidates, params);
+  }
+  if (failed) {
+    addWarning(`Recent checklists could not be loaded for ${failed} of ${checked} stops. Birdtrip ranked those stops without knowing how often each species turns up.`);
+  }
+}
+
+// How many sampled checklists at this stop found the species, or null when
+// there is nothing to go on.
+function checklistHits(candidate, obs) {
+  const visits = candidate.checklists;
+  if (!visits?.length || !obs.speciesCode) return null;
+  return { hits: visits.filter((visit) => visit.species.includes(obs.speciesCode)).length, visits: visits.length };
+}
+
+function checklistHitsText(candidate, obs) {
+  const found = checklistHits(candidate, obs);
+  return found ? `${found.hits} of ${found.visits} recent ${pluralize("checklist", found.visits)}` : "";
+}
+
+function unseenWeight(candidate, obs) {
+  return ranking.encounterWeight({ freshness: observationFreshnessWeight(obs.obsDt), ...checklistHits(candidate, obs) });
+}
+
 async function loadNewlyVisibleNotables() {
   if (state.balanceLocked || state.params?.mode !== "route") return;
   const pending = state.results.filter(stop => stop.evidence?.notableNearby?.status === "pending");
@@ -6543,14 +6620,14 @@ function scoreCandidates(candidates, params) {
     const weightedSpecies = weightedUniqueSpecies(candidate.observations);
     const weightedActivity = weightedObservationTotal(candidate.observations);
     const weightedTargets = weightedTargetTotal(candidate.observations, params.targets);
-    const weightedUnseen = weightedUnseenTotal(candidate.observations, params.lifeList);
+    const expectedUnseen = expectedUnseenTotal(candidate, params.lifeList);
     const result = ranking.calculateCandidateScore({
       mode: params.mode,
       weightedSpecies,
       weightedActivity,
       allTimeSpeciesCount: candidate.allTimeSpeciesCount,
       weightedTargets,
-      weightedUnseen,
+      expectedUnseen,
       targetSlots: params.targets.length,
       targetsEnabled,
       unseenEnabled,
@@ -6563,9 +6640,10 @@ function scoreCandidates(candidates, params) {
     candidate.scoringVersion = SCORING_VERSION;
     candidate.enabledScoreParts = result.enabledScoreParts;
     candidate.scoreParts = result.scoreParts;
+    candidate.scoreMaxima = result.scoreMaxima;
     // siteQuality excludes personal value so targets/lifers can't mint a
     // "Top hotspot"; birdPoints is the personalized non-practicality total.
-    candidate.siteQuality = Math.round((result.scoreParts.current + result.scoreParts.stable) / 45 * 100);
+    candidate.siteQuality = result.siteQuality;
     candidate.birdPoints = result.scoreParts.current + result.scoreParts.stable + result.scoreParts.personal;
     candidate.birdMax = targetsEnabled || unseenEnabled ? 60 : 45;
   }
@@ -6677,14 +6755,14 @@ function weightedTargetTotal(observations, targets) {
   return Array.from(byTarget.values()).reduce((sum, weight) => sum + weight, 0);
 }
 
-function weightedUnseenTotal(observations, lifeList) {
+function expectedUnseenTotal(candidate, lifeList) {
   if (!lifeList?.size) return 0;
   const bySpecies = new Map();
-  for (const obs of observations) {
+  for (const obs of candidate.observations) {
     if (isSeenObservation(obs, lifeList)) continue;
     const species = normalizeName(obs.comName || obs.sciName);
     if (!species) continue;
-    const weight = observationFreshnessWeight(obs.obsDt);
+    const weight = unseenWeight(candidate, obs);
     bySpecies.set(species, Math.max(bySpecies.get(species) || 0, weight));
   }
   return Array.from(bySpecies.values()).reduce((sum, weight) => sum + weight, 0);
@@ -7416,7 +7494,7 @@ function renderDetails(candidate) {
   const isArea = state.params?.mode === "area";
   const species = groupSpecies(candidate).slice(0, 80);
   const notable = prioritizedNotableReports(candidate, 20);
-  const lifers = abaRarestFirst(candidate.liferSpecies, candidate).slice(0, 30);
+  const lifers = orderedUnseenSpecies(candidate).slice(0, 30);
   const unseenNearbyNotables = unseenNotableSpecies(candidate);
   const nearbyRadiusKm = notableSearchRadiusKm();
   const links = candidateLinks(candidate);
@@ -7475,7 +7553,8 @@ function renderDetails(candidate) {
     ${lifers.length ? `
       <section class="species-list">
         <h4>Unseen Species Reported Recently</h4>
-        <ul>${lifers.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${abaCodeBadge(obs, candidate)}</li>`).join("")}</ul>
+        ${candidate.checklists?.length ? '<p class="species-list-note">Checklist counts use the latest complete checklists here, at most one per day and four in all.</p>' : ""}
+        <ul>${lifers.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml([checklistHitsText(candidate, obs), obs.obsDt].filter(Boolean).join(" · "))}</small>${abaCodeBadge(obs, candidate)}</li>`).join("")}</ul>
       </section>
     ` : ""}
     ${candidate.targetMatches.length ? `
@@ -7721,7 +7800,7 @@ function scoreComponents(candidate, isArea) {
   return components.map((part) => ({
     key: part.key,
     label: isArea && part.areaLabel ? part.areaLabel : part.label,
-    max: part.max,
+    max: Number(candidate.scoreMaxima?.[part.key]) || part.max,
     value: Number.isFinite(parts[part.key]) ? parts[part.key] : 0
   }));
 }
@@ -7804,7 +7883,7 @@ function candidateReasonText(candidate, isArea = state.params?.mode === "area") 
   const otherNearbyNotableCount = Math.max(0, notableCount - unseenNearbyCount);
 
   if (targetCount) reasons.push(`${targetCount} ${pluralize("target", targetCount)}`);
-  if (liferCount) reasons.push(`${liferCount} recently reported ${pluralize("species", liferCount)} not on your list`);
+  if (liferCount) reasons.push(`${liferCount} recently reported ${pluralize("species", liferCount)} not on your list${likelyUnseenText(candidate)}`);
   if (unseenNearbyCount) reasons.push(`${unseenNearbyCount} unseen ${pluralize("notable", unseenNearbyCount)} nearby`);
   if (otherNearbyNotableCount) {
     if (unseenNearbyCount) {
@@ -7836,6 +7915,16 @@ function candidateReasonText(candidate, isArea = state.params?.mode === "area") 
   }
 
   return `Best for: ${reasons.join(", ")}`;
+}
+
+// The missing species found most often on recent checklists here.
+function likelyUnseenText(candidate) {
+  const likely = candidate.liferSpecies
+    .filter((obs) => checklistHits(candidate, obs)?.hits)
+    .sort((a, b) => unseenWeight(candidate, b) - unseenWeight(candidate, a))
+    .slice(0, 2);
+  if (!likely.length) return "";
+  return ` (${likely.map((obs) => `${obs.comName || obs.sciName} on ${checklistHitsText(candidate, obs)}`).join(", ")})`;
 }
 
 function pluralize(noun, count) {
@@ -8037,6 +8126,12 @@ function abaCodeOf(obs, candidate) {
 
 function abaRarestFirst(observations, candidate) {
   return observations.slice().sort((a, b) => abaCodeOf(b, candidate) - abaCodeOf(a, candidate));
+}
+
+// Rarest first, then the species most likely to be found.
+function orderedUnseenSpecies(candidate) {
+  return abaRarestFirst(candidate.liferSpecies.slice()
+    .sort((a, b) => unseenWeight(candidate, b) - unseenWeight(candidate, a)), candidate);
 }
 
 function abaCodeBadge(obs, candidate) {
@@ -8601,7 +8696,7 @@ function buildReportMarkup(standalone = false, maps = []) {
               ${param("eBird", `<a href="${escapeHtml(links.ebirdUrl)}">${escapeHtml(links.ebirdUrl)}</a>`, { raw: true })}
             </dl>
             ${candidate.targetMatches.length ? `<h4>Species targets</h4><ul>${candidate.targetMatches.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")}${obs.obsDt ? ` <small>${escapeHtml(obs.obsDt)}</small>` : ""}</li>`).join("")}</ul>` : ""}
-            ${candidate.liferSpecies.length ? `<h4>Unseen species reported recently at this stop</h4><ul>${abaRarestFirst(candidate.liferSpecies, candidate).slice(0, 20).map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")}${abaCodeNote(obs, candidate)}</li>`).join("")}</ul>` : ""}
+            ${candidate.liferSpecies.length ? `<h4>Unseen species reported recently at this stop</h4><ul>${orderedUnseenSpecies(candidate).slice(0, 20).map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")}${checklistHits(candidate, obs) ? ` <small>${escapeHtml(checklistHitsText(candidate, obs))}</small>` : ""}${abaCodeNote(obs, candidate)}</li>`).join("")}</ul>` : ""}
             ${notable.length ? `<h4>Nearby notable reports (within ${notableSearchRadiusKm(p)} km)</h4><ul>${notable.map((obs) => `<li>${escapeHtml(obs.comName || obs.sciName || "")} <small>${escapeHtml(obs.obsDt || "")}</small>${abaCodeNote(obs, candidate)}${state.lifeList.species.size && !isSeenObservation(obs, state.lifeList.species) ? " — unseen nearby" : ""}</li>`).join("")}</ul>` : ""}
             <h4>Recent species</h4>
             <ul>${species.map((sp) => `<li>${escapeHtml(sp.name)} <small>×${sp.count}</small></li>`).join("")}</ul>

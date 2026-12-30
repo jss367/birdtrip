@@ -94,7 +94,9 @@ Live bird data uses the eBird API. Either:
 
 Open **My lists** in the planner or Settings. Give each upload a name such as *Life List*, *Big Year 2026*, or *Birds photographed*. Import an eBird or iNaturalist CSV or TSV, or a text file with one species per line. Birdtrip matches common names, scientific names, and eBird species codes. Existing imports appear as **Life List**. You can rename, replace, or delete each list independently.
 
-In **Route** or **Area**, choose one list under **Compare against**. Stops with recent reports of species missing from that list get a ranking boost. Check **Only show stops with species missing from this list** to require a recent report at the stop itself. Nearby notable sightings alone do not qualify. Choose **None** to turn off comparisons while keeping your lists.
+In **Route** or **Area**, choose one list under **Compare against**. Stops where you are more likely to find a species missing from that list rank higher. Check **Only show stops with species missing from this list** to require a recent report at the stop itself. Nearby notable sightings alone do not qualify. Choose **None** to turn off comparisons while keeping your lists.
+
+To judge that, Birdtrip reads up to four recent complete checklists, at most one per day, at the top-ranked stops. The stop then shows how often each missing species turned up, such as *Clark's Grebe on 3 of 3 recent checklists*. Species found on most checklists count for much more than a single old report. The counts describe recent visits and cannot promise a sighting. Stops without a checklist sample rank on their recent reports alone.
 
 Switching lists updates the stops already checked. Run the search again to look for additional matches. Saved trips keep their original ranking. **Seasons** uses the selected list and has its own filter for missing species.
 

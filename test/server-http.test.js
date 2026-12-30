@@ -167,14 +167,16 @@ test("finder uses the origin time zone, limits checklist data, and keeps eBird t
   t.mock.method(global, "fetch", async (url, options) => {
     const { hostname, pathname } = new URL(url);
     calls.push({ hostname, pathname, key: options.headers["x-ebirdapitoken"] });
-    if (pathname.includes("/taxonomy/")) return Response.json([{ speciesCode: "snoplo5", comName: "Snowy Plover" }]);
+    if (pathname.includes("/taxonomy/")) return Response.json(new URL(url).searchParams.get("cat") === "species"
+      ? [{ speciesCode: "snoplo5", comName: "Snowy Plover" }]
+      : [{ speciesCode: "snoplo1", reportAs: "snoplo5" }]);
     if (pathname.includes("/geo/recent/")) return Response.json([]);
     if (pathname.endsWith("/lists/L123")) return Response.json([
       { locId: "L123", isoObsDate: today, subId: "S456", userDisplayName: "Omitted" }
     ]);
     if (pathname.endsWith("/view/S456")) return Response.json({
       locId: "L123", subId: "S456", allObsReported: true, subComments: "Omitted",
-      obs: [{ speciesCode: "snoplo5", howManyStr: "45" }]
+      obs: [{ speciesCode: "snoplo1", howManyStr: "45" }]
     });
     if (pathname.endsWith("/stations.json")) return Response.json({ stations: [
       { lat: 32.76, lng: -117.24, id: "TWC0413", name: "Quivira Basin" }
@@ -193,6 +195,8 @@ test("finder uses the origin time zone, limits checklist data, and keeps eBird t
   const [a, b] = await Promise.all([get(samplePath), get(samplePath)]);
   assert.deepEqual(a, { visits: [{ date: today, found: true, count: 45 }], partial: false });
   assert.deepEqual(a, b);
+  const all = await get(`ebird/checklist-sample?locId=L123&back=7&today=${today}`);
+  assert.deepEqual(all, { visits: [{ date: today, species: ["snoplo5"] }], partial: false });
   assert.equal(calls.filter((x) => x.pathname.endsWith("/view/S456")).length, 1);
   const tides = await get(`tides?destination=-117.24,32.76&date=${today}`);
   assert.equal(tides.station.name, "Quivira Basin");

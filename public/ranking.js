@@ -303,17 +303,34 @@
     return possible ? Math.round(100 * earned / possible) : 0;
   }
 
+  // Rough weight for finding one reported species on a visit: how often it
+  // turned up on recent complete checklists, shrunk toward a low prior so one
+  // lucky checklist can't promise a bird. A stop with no sample keeps the
+  // prior (0.2). Orders stops; never shown to people as a probability.
+  function encounterWeight(options = {}) {
+    const visits = Math.max(0, Number(options.visits) || 0);
+    const hits = clamp(Number(options.hits) || 0, 0, visits);
+    return clamp(Number(options.freshness) || 0, 0, 1) * (hits + 0.4) / (visits + 2);
+  }
+
+  // Without a list, personal value is a bonus for targets. With one, new birds
+  // matter as much as the drive, ahead of how busy the hotspot is overall.
+  const GENERAL_MAXIMA = Object.freeze({ practicality: 40, current: 35, stable: 10, personal: 15 });
+  const LIST_MAXIMA = Object.freeze({ practicality: 40, current: 15, stable: 5, personal: 40 });
+
   function personalValueScore(options = {}) {
     // Normalize target credit to the number of targets actually requested
     // (capped at 5) so a single-target search can earn full target value.
     const targetSlots = clamp(Number(options.targetSlots) || 5, 1, 5);
     const targetValue = clamp(Number(options.weightedTargets) || 0, 0, targetSlots) / targetSlots;
-    const unseenValue = clamp(Number(options.weightedUnseen) || 0, 0, 8) / 8;
+    // Diminishing returns: one likely new bird is worth more than several
+    // long shots, and a second likely one still adds a good deal.
+    const unseenValue = 1 - Math.exp(-Math.max(0, Number(options.expectedUnseen) || 0) / 2);
     const targetsEnabled = Boolean(options.targetsEnabled);
     const unseenEnabled = Boolean(options.unseenEnabled);
-    if (targetsEnabled && unseenEnabled) return targetValue * 8 + unseenValue * 7;
-    if (targetsEnabled) return targetValue * 15;
-    if (unseenEnabled) return unseenValue * 15;
+    if (targetsEnabled && unseenEnabled) return (targetValue + unseenValue) / 2 * LIST_MAXIMA.personal;
+    if (targetsEnabled) return targetValue * GENERAL_MAXIMA.personal;
+    if (unseenEnabled) return unseenValue * LIST_MAXIMA.personal;
     return 0;
   }
 
@@ -340,18 +357,16 @@
   function calculateCandidateScore(options = {}) {
     const targetsEnabled = Boolean(options.targetsEnabled);
     const unseenEnabled = Boolean(options.unseenEnabled);
-    const enabledMaxima = {
-      practicality: 40,
-      current: 35,
-      stable: 10,
-      ...(targetsEnabled || unseenEnabled ? { personal: 15 } : {})
-    };
+    const { personal, ...siteMaxima } = unseenEnabled ? LIST_MAXIMA : GENERAL_MAXIMA;
+    const enabledMaxima = targetsEnabled || unseenEnabled ? { ...siteMaxima, personal } : siteMaxima;
+    const current = currentActivityScore(options.weightedSpecies, options.weightedActivity);
+    const stable = richnessPrior(options.allTimeSpeciesCount) * GENERAL_MAXIMA.stable;
     const scoreParts = {
-      current: currentActivityScore(options.weightedSpecies, options.weightedActivity),
-      stable: richnessPrior(options.allTimeSpeciesCount) * 10,
+      current: current * enabledMaxima.current / GENERAL_MAXIMA.current,
+      stable: stable * enabledMaxima.stable / GENERAL_MAXIMA.stable,
       personal: personalValueScore({
         weightedTargets: options.weightedTargets,
-        weightedUnseen: options.weightedUnseen,
+        expectedUnseen: options.expectedUnseen,
         targetSlots: options.targetSlots,
         targetsEnabled,
         unseenEnabled
@@ -361,6 +376,10 @@
     return {
       scoreParts,
       enabledScoreParts: Object.keys(enabledMaxima),
+      scoreMaxima: enabledMaxima,
+      // How good the hotspot is for anyone, so choosing a list can't change
+      // which stops are called top hotspots.
+      siteQuality: Math.round((current + stable) / (GENERAL_MAXIMA.current + GENERAL_MAXIMA.stable) * 100),
       score: normalizedScore(scoreParts, enabledMaxima)
     };
   }
@@ -385,6 +404,7 @@
     createRouteIndex,
     currentActivityScore,
     detourImpact,
+    encounterWeight,
     distanceToRouteKm,
     filterHotspotsByCorridor,
     haversineKm,
