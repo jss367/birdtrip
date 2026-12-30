@@ -362,7 +362,9 @@ test("api logs redact coordinates and geocode queries", () => {
     for (const path of [
       "/api/route?origin=-117.16,32.71&destination=-116.5,33.8&via=-117,33",
       "/api/ebird/hotspots?lat=32.71&lng=-117.16&dist=5",
-      "/api/geocode?q=123+Main+St"
+      "/api/geocode?q=123+Main+St",
+      "/api/drive-times?point=-117.16,32.71&point=-116.5,33.8&point=-117,33",
+      "/api/weather-alerts?point=-117.16,32.71&point=-117,33"
     ]) {
       const res = new EventEmitter();
       res.statusCode = 200;
@@ -372,7 +374,7 @@ test("api logs redact coordinates and geocode queries", () => {
   } finally {
     console.log = original;
   }
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 5);
   for (const line of lines) {
     assert.doesNotMatch(line, /32\.71|117|Main/);
   }

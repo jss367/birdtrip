@@ -91,7 +91,7 @@ function logApiRequest(req, res, url) {
     const logUrl = new URL(url);
     // Coordinates and free-text places can be the user's home, so keep them
     // out of logs on every endpoint that accepts them.
-    const redacted = ["lat", "lng", "origin", "destination", "via"];
+    const redacted = ["lat", "lng", "origin", "destination", "via", "point"];
     if (logUrl.pathname === "/api/geocode") redacted.push("q");
     for (const param of redacted) {
       if (logUrl.searchParams.has(param)) logUrl.searchParams.set(param, "redacted");
