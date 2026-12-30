@@ -6493,8 +6493,9 @@ async function sampleTopChecklists(candidates, params) {
         const sample = await apiJson("/api/ebird/checklist-sample?" + new URLSearchParams({
           locId: stop.locId, back: params.recentDays, today: localDateStamp()
         }), { token: params.token, background: true });
+        if (sample?.blocked) blocked = true;
         const visits = cleanChecklistVisits(sample?.visits);
-        if (!visits) throw new Error("Unexpected checklist sample");
+        if (!visits || (sample.partial && !visits.length)) throw new Error("No usable checklist sample");
         // Keep only what this stop's own species list can use.
         const reported = new Set(stop.observations.map((obs) => obs.speciesCode));
         stop.checklists = visits.map(({ date, species }) => ({

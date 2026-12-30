@@ -150,6 +150,17 @@ test("a missing checklist and an out-of-window submission never become misses", 
   assert.equal(calls, 2);
 });
 
+test("a sample keeps finished visits and says when eBird refuses more requests", async () => {
+  const get = async (url) => {
+    if (url.includes("/lists/")) return ["18", "19"].map((d) => ({ subId: "S" + d, locId: "L1", isoObsDate: "2026-12-" + d }));
+    if (url.endsWith("S18")) throw Object.assign(new Error("Too many requests"), { status: 429 });
+    return { subId: "S19", locId: "L1", allObsReported: true, obs: [{ speciesCode: "clagre" }] };
+  };
+  assert.deepEqual(await checklistSample({ locId: "L1", back: 7, today: "2026-12-19", get }), {
+    visits: [{ date: "2026-12-19", species: ["clagre"] }], partial: true, blocked: true
+  });
+});
+
 test("NOAA uses a nearby station, UTC and adjacent days, never an inland guess", async () => {
   assert.equal(validDate("2026-02-29"), false);
   const get = async (url) => {

@@ -4,7 +4,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const timeZoneAt = require("@photostructure/tz-lookup");
-const { validDate, checklistSample, tidePredictions } = require("./lib/find-bird");
+const { validDate, isBlocked, checklistSample, tidePredictions } = require("./lib/find-bird");
 const { createTripStore, SLUG_PATTERN } = require("./lib/trip-store");
 const { annotateObservations, loadAbaChecklist } = require("./lib/aba-checklist");
 
@@ -1298,7 +1298,9 @@ async function handleApi(req, res, url) {
         return sendJson(res, 200, await checklistSample({
           locId, speciesCode, today, back, get, reportAs: await loadReportAs(token)
         }));
-      } catch {
+      } catch (error) {
+        // Tells a caller sampling several places to stop.
+        if (isBlocked(error)) return sendJson(res, 200, { visits: [], partial: true, blocked: true });
         return sendError(res, 502, "Checklist sample unavailable");
       }
     }
