@@ -87,12 +87,11 @@ test("hotspot classification is stable across slider positions", async ({ page }
   }
 });
 
-test("life-list ranking matches the lifer-weighted baseline", async ({ page }) => {
+test("with a list selected, a park with nothing new to find drops out of the top stops", async ({ page }) => {
   await runAreaSearch(page);
-  // All 78 "City Park Alpha Species N" marked seen: L1 earns 0 personal points
-  // while every other candidate has >=8 unseen species -> capped +15 each.
-  // Default-balance utilities: L3 83.25, L4 83.05, L2 81.37, L1 70.12,
-  // L5 65.05 - the fully-birded park drops from #1 to #4.
+  // All 78 "City Park Alpha Species N" marked seen: L1 earns 0 of the 40
+  // personal points while every other candidate has >=20 unseen species and
+  // earns at least 34, so the nearest stops with new birds lead instead.
   const rows = Array.from({ length: 78 }, (_, i) => `City Park Alpha Species ${i + 1}`).join("\n");
   await page.setInputFiles("#lifeListInput", {
     name: "life-list.csv",
@@ -101,7 +100,7 @@ test("life-list ranking matches the lifer-weighted baseline", async ({ page }) =
   });
   await expect(page.locator(".stop-card")).toHaveCount(5);
   expect(await visibleOrder(page)).toEqual([
-    "City Park Gamma", "Harbor Park", "City Park Beta", "City Park Alpha", "Near Pond"
+    "Harbor Park", "City Park Gamma", "City Park Beta", "Near Pond", "Wetland Reserve North"
   ]);
 });
 

@@ -62,6 +62,7 @@ function recentFor(locId) {
   return Array.from({ length: h.species }, (_, i) => ({
     comName: `${h.name} Species ${i + 1}`,
     sciName: `Fixturus ${h.locId.toLowerCase()}${i + 1}`,
+    speciesCode: `${h.locId.toLowerCase()}sp${i + 1}`,
     locId: h.locId,
     locName: h.name,
     obsDt: today(),
@@ -99,6 +100,7 @@ async function stubApis(page) {
   // Playwright matches routes in reverse registration order: the catch-all
   // must be registered first so the specific stubs below take precedence.
   await page.route("**/api/ebird/**", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/ebird/checklist-sample**", (route) => route.fulfill({ json: { visits: [], partial: false } }));
   await page.route("**/api/geocode**", (route) => {
     const q = new URL(route.request().url()).searchParams.get("q") || "";
     route.fulfill({ json: q.includes("East") ? [ROUTE_END] : GEOCODE });

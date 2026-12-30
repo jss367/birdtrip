@@ -186,15 +186,47 @@ test("personal scoring gives either enabled input the full component", () => {
     targetsEnabled: true
   }), 15);
   assert.equal(ranking.personalValueScore({
-    weightedUnseen: 8,
+    expectedUnseen: Infinity,
     unseenEnabled: true
-  }), 15);
+  }), 40);
   assert.equal(ranking.personalValueScore({
     weightedTargets: 5,
-    weightedUnseen: 8,
+    expectedUnseen: Infinity,
     targetsEnabled: true,
     unseenEnabled: true
-  }), 15);
+  }), 40);
+  assert.equal(ranking.personalValueScore({ unseenEnabled: true }), 0);
+});
+
+test("encounter weight follows checklist hits and shrinks small samples", () => {
+  const weight = (hits, visits) => ranking.encounterWeight({ freshness: 1, hits, visits });
+  assert.equal(weight(), 0.2);
+  assert.ok(weight(0, 4) < weight(0, 1));
+  assert.ok(weight(0, 1) < weight());
+  assert.ok(weight(1, 1) < weight(3, 3));
+  assert.ok(weight(4, 4) < 1);
+  assert.equal(ranking.encounterWeight({ freshness: 0.5, hits: 3, visits: 3 }), weight(3, 3) / 2);
+  assert.equal(ranking.encounterWeight({ hits: 3, visits: 3 }), 0);
+});
+
+test("a reliable new bird outranks a busier hotspot full of long shots", () => {
+  const score = (weightedSpecies, expectedUnseen) => ranking.calculateCandidateScore({
+    mode: "route", maxDetour: 60, addedMinutes: 15, weightedActivity: weightedSpecies,
+    allTimeSpeciesCount: 200, unseenEnabled: true, weightedSpecies, expectedUnseen
+  });
+  const reliable = score(30, ranking.encounterWeight({ freshness: 1, hits: 3, visits: 3 }) * 2);
+  const busy = score(80, ranking.encounterWeight({ freshness: 1, hits: 0, visits: 4 }) * 5);
+  assert.ok(reliable.score > busy.score);
+  assert.ok(reliable.siteQuality < busy.siteQuality);
+  assert.deepEqual(reliable.scoreMaxima, { practicality: 40, current: 15, stable: 5, personal: 40 });
+});
+
+test("choosing a list does not change a hotspot's site quality", () => {
+  const options = { mode: "area", radiusKm: 25, routeDistanceKm: 5, weightedSpecies: 45, weightedActivity: 60, allTimeSpeciesCount: 200 };
+  assert.equal(
+    ranking.calculateCandidateScore(options).siteQuality,
+    ranking.calculateCandidateScore({ ...options, unseenEnabled: true, expectedUnseen: 1 }).siteQuality
+  );
 });
 
 test("target credit normalizes to the requested target count", () => {

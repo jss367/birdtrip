@@ -78,7 +78,9 @@ test("spuhs, hybrids, and domestic forms never count as unseen species", async (
     ...observations,
     ...extras.map((comName) => ({ ...observations[0], comName, sciName: comName }))
   ];
+  // Show every stop: a park with nothing new to find ranks near the bottom.
   await runAreaSearch(page, {
+    maxStops: 8,
     beforeSubmit: async () => {
       await page.route("**/api/ebird/recent**", (route) => route.fulfill({ json: withExtras(recentFor("L1")) }));
       await page.route("**/api/ebird/hotspot-recent**", (route) => {
