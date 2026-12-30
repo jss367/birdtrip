@@ -8860,7 +8860,7 @@ function initReportPlan(directions, drivePlan) {
   function update() {
     const limit = budget && Number.isFinite(budget.valueAsNumber) ? Math.max(0, budget.valueAsNumber) : Infinity;
     const selected = new Set();
-    let drive = { order: [], minutes: 0 };
+    let drive = { order: [], minutes: 0, combined: false };
     for (let rank = 1; rank <= Number(count.max) && selected.size < count.valueAsNumber; rank++) {
       if (route) {
         const next = drivePlan(route.matrix, [...drive.order, route.stops[rank - 1]]);
@@ -8886,6 +8886,11 @@ function initReportPlan(directions, drivePlan) {
     plan.querySelector("#planEmpty").hidden = n > 0;
     plan.querySelector("#planOrder").hidden = !n;
     if (route) {
+      // Say which estimate the total uses: missing drive times for a selected
+      // stop fall back to summed detours even when the report has a matrix.
+      plan.querySelector("#planDriving").textContent = drive.combined
+        ? "Extra driving covers the whole trip through the selected stops, without traffic."
+        : "Extra driving adds up single-stop detours, so stops near each other can take less.";
       const link = plan.querySelector("#planDirections");
       const stops = drive.order;
       // Google Maps mobile links accept at most 3 waypoints (see
@@ -8901,9 +8906,6 @@ function initReportPlan(directions, drivePlan) {
     }
   }
 
-  if (route?.matrix) {
-    plan.querySelector("#planDriving").textContent = "Extra driving covers the whole trip through the selected stops, without traffic.";
-  }
   plan.addEventListener("input", update);
   update();
   plan.querySelector(".plan-controls").hidden = false;
