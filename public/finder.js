@@ -37,11 +37,16 @@
     return { start: Math.max(from, Math.ceil(now / MINUTE) * MINUTE), end, today: stamp(now).slice(0, 10) };
   }
 
+  // Hotspot names are the only sign eBird gives that a place can't be entered.
+  function restrictedAccess(name) {
+    return /\b(private|restricted|closed|no (public )?(access|entry|trespassing)|limited access|permit required|permission required|by appointment|members only|military base)\b/i.test(name || "");
+  }
+
   function excluded(loc) {
     // Personal eBird pins aren't necessarily private land, but they aren't
     // public hotspots either. An unmarked hotspot still needs an access check.
     return loc.observations.some((obs) => obs.locationPrivate)
-      || /\b(private|restricted|closed|no (public )?(access|entry|trespassing)|limited access|permit required|permission required|by appointment|members only|military base)\b/i.test(loc.name);
+      || restrictedAccess(loc.name);
   }
 
   function timingRule(species, name) {
@@ -177,5 +182,5 @@
     };
   }
 
-  root.BirdtripFinder = Object.freeze({ tripWindow, excluded, timingRule, tideAt, schedule, evidence, plan });
+  root.BirdtripFinder = Object.freeze({ tripWindow, excluded, restrictedAccess, timingRule, tideAt, schedule, evidence, plan });
 }(globalThis));

@@ -34,6 +34,8 @@ const SEASONALITY_MAX_CONCURRENT_BUILDS = 2;
 const SEASONALITY_MAX_QUEUED_BUILDS = 20;
 const UPSTREAM_TIMEOUT_MS = 15000;
 const TAXONOMY_TIMEOUT_MS = 60000;
+// A start, a destination, 20 stops, and 5 pinned stops outside the results.
+const MAX_DRIVE_TIME_POINTS = 27;
 const MAP_PROVIDERS = new Set(["osm", "google"]);
 const DEFAULT_MAP_PROVIDER = MAP_PROVIDERS.has(process.env.MAP_PROVIDER)
   ? process.env.MAP_PROVIDER
@@ -722,6 +724,20 @@ async function routeOsm(origin, destination, viaPoints = []) {
   };
 }
 
+// Minutes between every pair of points, or null where no road connects them.
+async function driveTimesOsm(points) {
+  const coords = points.map((point) => `${point.lng},${point.lat}`).join(";");
+  const result = await fetchJson(`https://router.project-osrm.org/table/v1/driving/${coords}?annotations=duration`);
+  if (result?.code !== "Ok" || !Array.isArray(result.durations)) {
+    const error = new Error("Drive times unavailable");
+    error.status = 502;
+    throw error;
+  }
+  return result.durations.map((row) => row.map((seconds) => (
+    Number.isFinite(seconds) ? Math.round(seconds / 6) / 10 : null
+  )));
+}
+
 function googleWaypoint(point) {
   return {
     location: {
@@ -1202,6 +1218,15 @@ async function handleApi(req, res, url) {
         ? await routeGoogle(origin, destination, viaPoints)
         : await routeOsm(origin, destination, viaPoints);
       return sendJson(res, 200, route);
+    }
+
+    if (url.pathname === "/api/drive-times") {
+      const values = url.searchParams.getAll("point");
+      if (values.length < 3 || values.length > MAX_DRIVE_TIME_POINTS) {
+        return sendError(res, 400, `Drive times require 3 to ${MAX_DRIVE_TIME_POINTS} points`);
+      }
+      const points = values.map((value, index) => parseCoordPair(value, `point ${index + 1}`));
+      return sendJson(res, 200, { minutes: await driveTimesOsm(points) });
     }
 
     if (url.pathname === "/api/ebird/recent" || url.pathname === "/api/ebird/notable") {

@@ -160,6 +160,23 @@ test("finder validates dates, coordinates and checklist queries before upstream 
   }
 });
 
+test("drive times validate points and return minutes between them", async (t) => {
+  const request = global.fetch;
+  const urls = [];
+  t.mock.method(global, "fetch", async (url) => {
+    urls.push(String(url));
+    return Response.json({ code: "Ok", durations: [[0, 90, null], [94, 0, 60], [61, 120, 0]] });
+  });
+  const get = (points) => request(`http://127.0.0.1:${port}/api/drive-times?${points.map((point) => `point=${point}`).join("&")}`);
+  assert.equal((await get(["-117,32", "-117,33"])).status, 400);
+  assert.equal((await get(Array(28).fill("-117,32"))).status, 400);
+  assert.equal((await get(["-117,32", "-117,95", "-117,34"])).status, 400);
+  assert.deepEqual(urls, []);
+  const response = await get(["-117,32", "-117.5,33", "-117,34"]);
+  assert.deepEqual(await response.json(), { minutes: [[0, 1.5, null], [1.6, 0, 1], [1, 2, 0]] });
+  assert.match(urls[0], /\/table\/v1\/driving\/-117,32;-117\.5,33;-117,34\?annotations=duration$/);
+});
+
 test("finder uses the origin time zone, limits checklist data, and keeps eBird tokens off NOAA requests", async (t) => {
   const today = new Date().toISOString().slice(0, 10);
   const request = global.fetch;

@@ -87,6 +87,24 @@ test("a failed store falls back to a portable itinerary with map and time contro
   await report.close();
 });
 
+test("a shared route report totals the whole drive", async ({ page, browser }) => {
+  await runRouteSearch(page);
+  await page.route("**/api/drive-times**", (route) => {
+    const n = new URL(route.request().url()).searchParams.getAll("point").length;
+    return route.fulfill({ json: { minutes: Array.from({ length: n }, (_, from) => Array.from({ length: n }, (_, to) => {
+      const ends = [from, to].filter((i) => i === 0 || i === n - 1).length;
+      return from === to ? 0 : ends === 2 ? 10 : ends === 1 ? 7.5 : 1;
+    })) } });
+  });
+  const report = await reader(browser, await link(page));
+  await expect(report.locator("output")).toContainText("+9 min driving");
+  await expect(report.locator("#legend")).toContainText("whole trip");
+  await report.locator("#budget").fill("6");
+  await expect(report.locator("article input:checked")).toHaveCount(2);
+  await expect(report.locator("output")).toContainText("+6 min driving");
+  await report.close();
+});
+
 test("short link opens the frozen data and native sharing uses the same URL", async ({ page }) => {
   await page.route("**/api/config", route => route.fulfill({ json: { tripSharing: { enabled: true } } }));
   const slug = "a".repeat(22);

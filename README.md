@@ -14,7 +14,7 @@ Birdtrip uses the nearest point on the direct route to decide which stops qualif
 
 Choose **Download HTML** after a Route or Area search. Open the file in a browser and drag the slider to keep the highest-ranked stops. The map, target matches and stop details update offline. Change **Birding per stop** to adjust the total time spent watching birds. At 60 minutes per stop, eight stops add up to eight hours of birding, plus travel.
 
-For routes, set **Extra driving (min)** to limit the combined estimated detours. Birdtrip considers the exported stops in rank order, skips any that would exceed the remaining allowance and opens directions in drive order. The estimate sums individual detours. Shared roads and traffic can change the actual drive. Any itinerary pinned before download stays available separately.
+For routes, set **Extra driving (min)** to limit the combined estimated detours. Birdtrip considers the exported stops in rank order, skips any that would exceed the remaining allowance and opens directions in drive order. With OpenStreetMap routing, the estimate covers the whole drive through the selected stops, so nearby stops share the detour. It uses drive times saved with the report and excludes traffic. With Google Maps, or if those times are unavailable, the estimate adds up single-stop detours. Any itinerary pinned before download stays available separately.
 
 ## Weather alerts
 
@@ -77,7 +77,7 @@ For local experimentation, `GOOGLE_MAPS_API_KEY=...` can be used as a single key
 
 ### Share a report
 
-After a search, choose **Share report** and **Preview** to check what others will see. Choose **Copy link** to paste the link into a message, or use **Share…** on supported devices. Anyone with the link can open the map and recommendations without an account or an eBird token. Use the slider to pick top stops or check individual stops and adjust birding time. For routes, set **Extra driving (min)** to skip stops that exceed the remaining budget. Changes stay in the current view. Estimated detours add individual drives, so shared roads and traffic can change the total.
+After a search, choose **Share report** and **Preview** to check what others will see. Choose **Copy link** to paste the link into a message, or use **Share…** on supported devices. Anyone with the link can open the map and recommendations without an account or an eBird token. Use the slider to pick top stops or check individual stops and adjust birding time. For routes, set **Extra driving (min)** to skip stops that exceed the remaining budget. Changes stay in the current view. Driving estimates work the same way as in a [downloaded report](#plan-stops-in-a-downloaded-report).
 
 The link reveals locations, including the start and destination, and the birds recommended from your list comparison. It omits your full uploaded lists, list names, account details and tokens. The viewer loads background tiles from OpenFreeMap for the region and keeps a stop diagram if those tiles fail.
 
@@ -95,6 +95,8 @@ Live bird data uses the eBird API. Either:
 
 - paste an eBird API token into the app, or
 - start the server with `EBIRD_API_KEY=... npm start`.
+
+Route and Area leave out hotspots whose names say access is restricted, such as *permission required*, *closed*, or *private*. A note names up to three of them in case you have permission. eBird has no closure calendar, so check hours and seasonal closures yourself.
 
 ### Compare stops with your bird lists
 
