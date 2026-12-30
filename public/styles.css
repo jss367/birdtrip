@@ -757,6 +757,15 @@ select {
   overflow-wrap: anywhere;
 }
 
+.split-names ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.split-names p {
+  margin: 4px 0 0;
+}
+
 .file-button:focus-within {
   outline: 2px solid var(--accent);
 }

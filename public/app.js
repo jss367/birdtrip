@@ -4186,7 +4186,7 @@ function parseTargetsInput() {
 function setBirdLists(collection) {
   state.birdLists = collection;
   const active = collection.lists.find(list => list.id === collection.activeId);
-  state.lifeList = { displayNames: [], ...active, species: new Set(active?.species) };
+  state.lifeList = { displayNames: [], ...active, species: window.BirdLists.seen(active) };
   els.comparisonList.replaceChildren(new Option("None", ""),
     ...collection.lists.map(list => new Option(list.name, list.id)));
   els.comparisonList.value = collection.activeId;
@@ -4214,9 +4214,15 @@ function listRow(list) {
   const row = document.createElement("div");
   row.className = "bird-list-row";
   const count = list.displayNames.length || list.species.length;
+  const splits = window.BirdLists.splitNames(list);
   row.innerHTML = `
     <strong>${escapeHtml(list.name)}</strong>
     <small class="field-hint">${count} species${list.id === state.birdLists.activeId ? " · Selected" : ""}</small>
+    ${splits.length ? `<details class="split-names field-hint">
+      <summary>${splits.length} ${splits.length === 1 ? "name covers" : "names cover"} several species</summary>
+      <p>eBird has split these species since the names were in use. Birdtrip treats every one of them as seen. To compare exactly, use the current name in your file and replace the list.</p>
+      <ul>${splits.map(({ name, now }) => `<li>${escapeHtml(list.displayNames.find(item => window.BirdLists.nameKey(normalizeName(item)) === name) || name)}: ${escapeHtml(now.join(", "))}</li>`).join("")}</ul>
+    </details>` : ""}
     <div class="file-actions">
       <button type="button" class="rename-list">Rename</button>
       <label class="file-button">Replace<input type="file" accept="${els.lifeListInput.accept}"></label>
@@ -8109,7 +8115,7 @@ function observationAgeDays(obsDt) {
 function isSeenObservation(obs, lifeList) {
   // Non-species reports can never be ticked, so they must not count as unseen.
   if (obs.comName && !ranking.isCountableSpeciesName(obs.comName)) return true;
-  return observationAliases(obs).some((alias) => lifeList.has(alias));
+  return observationAliases(obs).some((alias) => lifeList.has(alias) || lifeList.has(window.BirdLists.nameKey(alias)));
 }
 
 function observationAliases(obs) {

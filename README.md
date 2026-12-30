@@ -96,6 +96,10 @@ Open **My lists** in the planner or Settings. Give each upload a name such as *L
 
 In **Route** or **Area**, choose one list under **Compare against**. Stops with recent reports of species missing from that list get a ranking boost. Check **Only show stops with species missing from this list** to require a recent report at the stop itself. Nearby notable sightings alone do not qualify. Choose **None** to turn off comparisons while keeping your lists.
 
+Lists can use names that eBird has since changed. Birdtrip matches renamed species, such as *Gray Jay* and *Canada Jay*. When eBird has split a species, an old name such as *Willet* could mean any of the new ones, so Birdtrip treats Prairie Willet and Saltmarsh Willet as already seen. **My lists** shows which names are affected. To compare exactly, use the current name in your file and replace the list. Names that eBird kept for one of the new species match only that species.
+
+The table of old names comes from eBird's taxonomies since 2017. After eBird's yearly update, run `npm run build:names` and commit `public/old-names.js`.
+
 Switching lists updates the stops already checked. Run the search again to look for additional matches. Saved trips keep their original ranking. **Seasons** uses the selected list and has its own filter for missing species.
 
 Birdtrip remembers your lists and selection in this browser and syncs them when signed in. Shared search links omit your lists and filter.

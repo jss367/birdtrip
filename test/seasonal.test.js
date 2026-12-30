@@ -244,6 +244,7 @@ test("life-list matching accepts a common name, scientific name, or eBird code",
   assert.equal(seasonal.isOnLifeList(owl, new Set(["great horned owl"])), false);
   assert.equal(seasonal.isOnLifeList(owl, new Set()), false);
   assert.equal(seasonal.isOnLifeList(owl, null), false);
+  assert.equal(seasonal.isOnLifeList({ comName: "Eurasian Collared-Dove" }, new Set(["eurasian collared dove"])), true);
 });
 
 test("species names normalize the way the trip planner stores its life list", () => {

@@ -100,3 +100,26 @@ test("a saved trip can be filtered and restored without changing its order", asy
   expect(await visibleOrder(page)).toEqual(order);
   await expect(page.locator("#balanceSlider")).toBeDisabled();
 });
+
+test("a name eBird has split counts as seen, and My lists explains it", async ({ page }) => {
+  const reported = ["Prairie Willet", "Canada Jay", "Clark's Grebe"];
+  await runAreaSearch(page, { beforeSubmit: () => page.route("**/api/ebird/hotspot-recent**", (route) => {
+    const locId = new URL(route.request().url()).searchParams.get("locId");
+    return route.fulfill({ json: recentFor(locId).slice(0, 3).map((obs, i) => ({ ...obs, comName: reported[i] })) });
+  }) });
+  await addList(page, "Year", ["Willet", "Gray Jay"]);
+  await expect(page.locator(".chip-lifer").first()).toHaveText("1 new for Year");
+  await page.locator(".stop-main").first().click();
+  await expect(page.locator("#detailsContent .species-list").first()).toContainText("Clark's Grebe");
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.click("#manageLists");
+  const note = page.locator(".split-names");
+  await note.locator("summary").click();
+  await expect(note.locator("summary")).toHaveText("1 name covers several species");
+  await expect(note.locator("li")).toHaveText("Willet: Prairie Willet, Saltmarsh Willet");
+  await expect(page.locator(".bird-list-row small")).toContainText("2 species");
+  expect(await page.locator("#settingsModal").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.locator(".bird-list-row").screenshot({ path: test.info().outputPath("list.png") });
+  await page.locator(".bird-list-row input").setInputFiles(file(["Prairie Willet", "Gray Jay"]));
+  await expect(note).toHaveCount(0);
+});

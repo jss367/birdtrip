@@ -213,7 +213,7 @@
     if (!species || !lifeList || !lifeList.size) return false;
     return [species.comName, species.sciName, species.speciesCode]
       .map(normalizeSpeciesName)
-      .some((alias) => alias && lifeList.has(alias));
+      .some((alias) => alias && (lifeList.has(alias) || lifeList.has(alias.replaceAll("-", " "))));
   }
 
   root.BirdtripSeasonal = Object.freeze({
