@@ -3241,13 +3241,14 @@ async function runAreaSearch(params) {
 
   setStatus("Discovering stops", "Finding known eBird hotspots near the selected location.");
   const samples = [{ lat: center.lat, lng: center.lng, index: 0 }];
-  const [hotspots, activityBySample] = await Promise.all([
+  const [directory, activityBySample] = await Promise.all([
     apiJson(
       `/api/ebird/hotspots?lat=${center.lat}&lng=${center.lng}&dist=${params.radiusKm}`,
       { token: params.token }
     ),
     fetchRecentForSamples(samples, params)
   ]);
+  const hotspots = withoutRestrictedHotspots(directory);
   applyActivityPrior(hotspots, activityBySample, params);
   const rankedHotspots = rankAreaHotspots(hotspots, center, params);
   const targetHotspots = await rescueTargetHotspots(hotspots, rankedHotspots, center, params);
@@ -3741,6 +3742,11 @@ async function shareReport() {
   try {
     const snapshot = reportSnapshot();
     if (snapshot.stops.length > 1000) throw new Error("Too many stops");
+    if (snapshot.mode === "route" && snapshot.stops.length > 1 && (state.params.mapProvider || state.provider) === "osm") {
+      const points = [snapshot.start, ...snapshot.stops.map(stop => stop.point), snapshot.end];
+      snapshot.matrix = await window.BirdtripDrivePlan.fetchMatrix(points.map(([lat, lng]) => ({ lat, lng })), request.signal);
+      if (request.signal.aborted) return;
+    }
     const result = await window.BirdtripReportLink.create(snapshot, state.config.tripSharing?.enabled, request.signal);
     if (request.signal.aborted) return;
     field.value = result.url;
@@ -5948,7 +5954,22 @@ async function fetchHotspotDirectoryForRoute(samples, routeIndex, params, startP
     addWarning(`${failed} of ${samples.length} hotspot-directory requests failed; corridor discovery is partial.`);
   }
 
-  return ranking.filterHotspotsByCorridor(byId.values(), routeIndex, params.radiusKm, startProgress);
+  return withoutRestrictedHotspots(
+    ranking.filterHotspotsByCorridor(byId.values(), routeIndex, params.radiusKm, startProgress)
+  );
+}
+
+// Leaves out hotspots you may not be able to enter, and names them so someone
+// who does have permission can still go.
+function withoutRestrictedHotspots(hotspots) {
+  const list = Array.isArray(hotspots) ? hotspots : [];
+  const nameOf = (hotspot) => hotspot.locName || hotspot.name || "";
+  const restricted = list.filter((hotspot) => window.BirdtripFinder.restrictedAccess(nameOf(hotspot)));
+  if (!restricted.length) return list;
+  const names = restricted.sort((a, b) => (b.numSpeciesAllTime || 0) - (a.numSpeciesAllTime || 0)).slice(0, 3).map(nameOf);
+  const more = restricted.length - names.length;
+  addWarning(`Left out ${restricted.length} ${pluralize("hotspot", restricted.length)} whose ${restricted.length === 1 ? "name says" : "names say"} access is restricted: ${names.join("; ")}${more ? `; and ${more} more` : ""}.`);
+  return list.filter((hotspot) => !restricted.includes(hotspot));
 }
 
 function applyActivityPrior(hotspots, observationsBySample, params) {
@@ -8728,6 +8749,7 @@ async function exportReport(print) {
   exportingReport = true;
   els.downloadReportButton.disabled = els.printButton.disabled = true;
   try {
+    if (!print && params.mode === "route") await addReportDriveTimes(report);
     if (maps.length) {
       setStatus("Preparing offline map", "Saving roads, water, and place names with your stops.");
       for (const [index, map] of maps.entries()) {
@@ -8758,6 +8780,17 @@ async function exportReport(print) {
   }
 }
 
+// Works from the frozen report, like the maps. Only OpenStreetMap trips get
+// drive times: they come from the same router as the rest of the trip.
+async function addReportDriveTimes(report) {
+  const plan = report.querySelector("#reportPlan");
+  const route = plan && JSON.parse(plan.dataset.route);
+  if (!route || route.provider !== "osm") return;
+  setStatus("Checking drive times", "Working out how the stops combine into one drive.");
+  route.matrix = await window.BirdtripDrivePlan.fetchMatrix([route.origin, ...route.stops, route.destination]);
+  plan.dataset.route = JSON.stringify(route);
+}
+
 function buildReportPlan(isArea, maps = []) {
   // Include only the routing inputs needed offline, never the search credentials.
   const point = (place) => place && ({ lat: place.lat, lng: place.lng });
@@ -8765,8 +8798,9 @@ function buildReportPlan(isArea, maps = []) {
     origin: point(state.origin),
     destination: point(state.destination),
     provider: state.params.mapProvider || state.provider,
-    stops: state.results.map(stop => ({
+    stops: state.results.map((stop, i) => ({
       ...point(stop),
+      index: i + 1,
       progress: Number.isFinite(stop.routeProgress) ? stop.routeProgress : 1,
       minutes: stop.addedMinutes
     }))
@@ -8794,7 +8828,7 @@ function buildReportPlan(isArea, maps = []) {
         </div>
         <p class="report-note">${isArea
           ? "Highest-ranked stops first. Birding time excludes travel."
-          : "We add individual detours in rank order and skip stops that exceed your budget. Birding time excludes travel. Directions visit selected stops in drive order."}</p>
+          : 'We add stops in rank order and skip any that exceed your budget. <span id="planDriving">Extra driving adds up single-stop detours, so stops near each other can take less.</span> Birding time excludes travel. Directions visit selected stops in drive order.'}</p>
         <p id="planPick" class="report-note" hidden>Top pick · <a></a></p>
         <p id="planEmpty" hidden>No stop fits this driving budget. Increase the limit or clear it to see more.</p>
         ${isArea ? "" : '<p id="planDirectionsLimit" class="report-note" hidden>Google Maps links support at most 3 stops. Narrow the selection to get directions.</p>'}
@@ -8806,7 +8840,7 @@ function buildReportPlan(isArea, maps = []) {
 
 // Serialized into the downloaded file. Keep this independent of app state and
 // network services so a saved report works without a connection.
-function initReportPlan(directions) {
+function initReportPlan(directions, drivePlan) {
   const plan = document.getElementById("reportPlan");
   const route = JSON.parse(plan.dataset.route);
   const count = plan.querySelector("#planCount");
@@ -8826,11 +8860,13 @@ function initReportPlan(directions) {
   function update() {
     const limit = budget && Number.isFinite(budget.valueAsNumber) ? Math.max(0, budget.valueAsNumber) : Infinity;
     const selected = new Set();
-    let driving = 0;
+    let drive = { order: [], minutes: 0 };
     for (let rank = 1; rank <= Number(count.max) && selected.size < count.valueAsNumber; rank++) {
-      const minutes = route ? route.stops[rank - 1].minutes : 0;
-      if (Number.isFinite(limit) && (!Number.isFinite(minutes) || driving + minutes > limit)) continue;
-      driving += minutes;
+      if (route) {
+        const next = drivePlan(route.matrix, [...drive.order, route.stops[rank - 1]]);
+        if (Number.isFinite(limit) && !(Math.round(next.minutes) <= limit)) continue;
+        drive = next;
+      }
       selected.add(rank);
     }
     for (const element of ranked) {
@@ -8845,13 +8881,13 @@ function initReportPlan(directions) {
     pick.hidden = !first;
     if (first) pick.querySelector("a").replaceWith(first.cloneNode(true));
     const label = n + (n === 1 ? " stop" : " stops") + " · " + duration(n * Number(visit.value)) + " birding";
-    total.textContent = label + (route && n ? " · ~" + duration(Math.round(driving)) + " extra driving" : "");
+    total.textContent = label + (route && n ? " · ~" + duration(Math.round(drive.minutes)) + " extra driving" : "");
     count.setAttribute("aria-valuetext", n === count.valueAsNumber ? label : "Up to " + count.value + " stops. " + label);
     plan.querySelector("#planEmpty").hidden = n > 0;
     plan.querySelector("#planOrder").hidden = !n;
     if (route) {
       const link = plan.querySelector("#planDirections");
-      const stops = Array.from(selected, rank => route.stops[rank - 1]).sort((a, b) => a.progress - b.progress);
+      const stops = drive.order;
       // Google Maps mobile links accept at most 3 waypoints (see
       // navigation-export.js); beyond that it drops stops, so offer no link.
       const tooMany = route.provider === "google" && stops.length > 3;
@@ -8865,6 +8901,9 @@ function initReportPlan(directions) {
     }
   }
 
+  if (route?.matrix) {
+    plan.querySelector("#planDriving").textContent = "Extra driving covers the whole trip through the selected stops, without traffic.";
+  }
   plan.addEventListener("input", update);
   update();
   plan.querySelector(".plan-controls").hidden = false;
@@ -8892,7 +8931,7 @@ ${reportDocumentCss()}
   <main class="report">
 ${reportMarkup}
   </main>
-  ${reportMarkup.includes('id="reportPlan"') ? `<script>(${initReportPlan})(${directionsUrlForPoints});</script>` : ""}
+  ${reportMarkup.includes('id="reportPlan"') ? `<script>(${initReportPlan})(${directionsUrlForPoints}, ${window.BirdtripDrivePlan.drivePlan});</script>` : ""}
 </body>
 </html>
 `;

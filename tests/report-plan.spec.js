@@ -67,6 +67,26 @@ test("route budget skips expensive stops and updates directions independently of
   await expect(report.locator("body")).not.toContainText("TEST_TOKEN");
 });
 
+test("route budget uses the whole drive when drive times are available", async ({ page }, testInfo) => {
+  await runRouteSearch(page);
+  // Every stop is 5 minutes off a 10-minute drive, and the stops are 1 minute apart.
+  let asked = 0;
+  await page.route("**/api/drive-times**", (route) => {
+    const n = asked = new URL(route.request().url()).searchParams.getAll("point").length;
+    return route.fulfill({ json: { minutes: Array.from({ length: n }, (_, from) => Array.from({ length: n }, (_, to) => {
+      const ends = [from, to].filter((i) => i === 0 || i === n - 1).length;
+      return from === to ? 0 : ends === 2 ? 10 : ends === 1 ? 7.5 : 1;
+    })) } });
+  });
+  const report = await exportReport(page, testInfo);
+  expect(asked).toBe(7);
+  await expect(report.locator("#planTotal")).toHaveText("5 stops · 5h birding · ~9m extra driving");
+  await expect(report.locator("#planDriving")).toContainText("whole trip");
+  await report.getByLabel("Extra driving (min)").fill("7");
+  await expect(report.locator("#planTotal")).toHaveText("3 stops · 3h birding · ~7m extra driving");
+  await expect(report.locator("#planDirections")).toHaveAttribute("href", /\?(loc=[^&]+&){4}loc=[^&]+$/);
+});
+
 test("Google directions in the offline report respect the 3-waypoint limit", async ({ page }, testInfo) => {
   await runRouteSearch(page);
   // The stubbed search runs on OSM; export as if the search had used Google.

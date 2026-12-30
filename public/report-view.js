@@ -79,13 +79,14 @@ function renderMap(data) {
     document.querySelector("figcaption").textContent = "Background unavailable. The diagram shows stop locations.";
   });
 
-  return (selected, original) => {
+  return (selected, original, combined) => {
     markers.forEach((group, i) => group.toggleAttribute("hidden", !selected.includes(i)));
     const usePinned = original && pinned.length;
     road.setAttribute("points", usePinned ? paths[1] : paths[0]);
     byId("legend").textContent = route
       ? `S is the start and E is the destination. The line shows the ${usePinned ? "pinned" : "direct"} drive. `
-        + (usePinned ? "Times exclude traffic." : "Extra driving adds individual detours and may differ from a combined route.")
+        + (usePinned ? "Times exclude traffic." : combined ? "Extra driving covers the whole trip through the selected stops. Times exclude traffic."
+          : "Extra driving adds individual detours and may differ from a combined route.")
       : "C marks the search center. Numbers match the stops below.";
   };
 }
@@ -128,10 +129,16 @@ function stopCard(stop, index, selectable) {
   return check;
 }
 
-function updateDirections(data, selected, original) {
+function planDrive(data, selected) {
+  const drive = window.BirdtripDrivePlan.drivePlan(data.matrix, selected.map(i => (
+    { index: i + 1, progress: data.stops[i].order, minutes: data.stops[i].extra }
+  )));
+  return { ...drive, order: drive.order.map(stop => stop.index - 1) };
+}
+
+function updateDirections(data, selected, original, driveOrder) {
   // Preserve a hand-ordered itinerary, including out-of-rank pinned stops.
-  const order = original && data.pins?.length ? data.pins
-    : [...selected].sort((a, b) => data.stops[a].order - data.stops[b].order);
+  const order = original && data.pins?.length ? data.pins : driveOrder;
   const points = [point(data.start)];
   for (const i of order) {
     const stop = data.stops[i];
@@ -162,6 +169,7 @@ function render(data) {
     throw new Error("Invalid report");
   }
   const route = data.mode === "route";
+  if (!window.BirdtripDrivePlan.isMatrix(data.matrix, data.stops.length + 2)) data.matrix = null;
   const selectable = (route || data.mode === "area") && data.stops.length > 0;
   document.title = data.title + " · Birdtrip";
   document.querySelector("h1").textContent = data.title;
@@ -182,14 +190,11 @@ function render(data) {
   const ranks = checks.map((_, i) => i).sort((a, b) => (data.stops[a].rank ?? a) - (data.stops[b].rank ?? b));
   function selectByRank() {
     const limit = Number.isFinite(budget.valueAsNumber) ? Math.max(0, budget.valueAsNumber) : Infinity;
-    let remaining = count.valueAsNumber, driving = 0;
+    const chosen = [];
     for (const i of ranks) {
-      const extra = route ? data.stops[i].extra : 0;
-      checks[i].checked = remaining > 0 && driving + extra <= limit;
-      if (checks[i].checked) {
-        driving += extra;
-        remaining--;
-      }
+      checks[i].checked = chosen.length < count.valueAsNumber
+        && (!route || limit === Infinity || Math.round(planDrive(data, [...chosen, i]).minutes) <= limit);
+      if (checks[i].checked) chosen.push(i);
     }
   }
   function update(event) {
@@ -206,11 +211,12 @@ function render(data) {
       ? selected.reduce((sum, i) => sum + (data.stops[i].visit ?? 60), 0)
       : selected.length * Number(minutes.value);
     if (selectable) stats.push(duration(birding) + " birding");
+    const drive = route ? planDrive(data, selected) : null;
     if (route) {
-      updateDirections(data, selected, original);
+      updateDirections(data, selected, original, drive.order);
       const extra = original && Number.isFinite(data.pinnedDrive)
         ? data.pinnedDrive - data.drive
-        : selected.reduce((sum, i) => sum + data.stops[i].extra, 0);
+        : drive.minutes;
       stats.push("+" + Math.round(extra) + " min driving", "~" + duration(data.drive + extra + birding) + " total");
     }
     const totals = document.querySelector("output");
@@ -218,7 +224,7 @@ function render(data) {
     for (const stat of stats) element(totals, "span", stat);
     checks.forEach(box => box.closest("article").classList.toggle("off", !box.checked));
     byId("toggle").textContent = selected.length === checks.length ? "Clear stops" : "Select all";
-    updateMap(selected, original);
+    updateMap(selected, original, drive?.combined);
     if (data.stops.length > 25) byId("legend").textContent += " The map shows the first 25 locations.";
   }
   function reset() {

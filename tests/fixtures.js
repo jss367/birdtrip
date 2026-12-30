@@ -103,6 +103,7 @@ async function stubApis(page) {
     const q = new URL(route.request().url()).searchParams.get("q") || "";
     route.fulfill({ json: q.includes("East") ? [ROUTE_END] : GEOCODE });
   });
+  await page.route("**/api/drive-times**", (route) => route.fulfill({ status: 502, json: { error: "Drive times unavailable" } }));
   await page.route((url) => url.pathname === "/api/route", (route) => route.fulfill({ json: BASE_ROUTE }));
   await page.route((url) => url.pathname === "/api/route-via", (route) => {
     // Detour proportional to area distance: addedMinutes = 60 * d/25, so route
