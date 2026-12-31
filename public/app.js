@@ -800,6 +800,35 @@ function savePreferences({ clearUserData = false } = {}) {
     latestCacheWriteSucceeded = true;
   } catch {
     latestCacheWriteSucceeded = false;
+    // Forgetting a credential must not depend on saving the entire new cache.
+    // On quota failure, first shrink the previous entry, retaining its saved
+    // lists and preferences rather than attempting to store the oversized edits.
+    if (!remember && previous && (previous.rememberToken === true || "apiToken" in previous)) {
+      const cleared = { ...previous, rememberToken: false };
+      delete cleared.apiToken;
+      if (clearUserData) {
+        delete cleared.lifeList;
+        delete cleared.targets;
+      }
+      try {
+        localStorage.setItem("routeBirdingPrefs", JSON.stringify(cleared));
+      } catch {
+        // If even the smaller replacement fails, privacy takes precedence over
+        // retaining the old cache. Cloud persistence still runs below.
+        try {
+          localStorage.removeItem("routeBirdingPrefs");
+          try {
+            // Removing the old entry may free enough space for this write.
+            localStorage.setItem("routeBirdingPrefs", JSON.stringify(cleared));
+          } catch {
+            addWarning("The previous browser cache was cleared to forget your eBird token and could not be restored. Your current lists and settings remain on this page; save or export them before reloading.");
+          }
+        } catch {
+          addWarning("Browser storage is blocked; your previously remembered eBird token could not be removed. Clear this site's stored data in your browser settings.");
+        }
+        renderWarnings();
+      }
+    }
     if (payload.lifeList) {
       // Leave the previous collection intact if the new one exceeds the quota.
       addWarning("Your updated lists could not be saved in this browser.");
