@@ -817,7 +817,12 @@ function savePreferences({ clearUserData = false } = {}) {
         // retaining the old cache. Cloud persistence still runs below.
         try {
           localStorage.removeItem("routeBirdingPrefs");
-          addWarning("The previous browser cache was cleared to forget your eBird token. Its lists and preferences may need to be saved again.");
+          try {
+            // Removing the old entry may free enough space for this write.
+            localStorage.setItem("routeBirdingPrefs", JSON.stringify(cleared));
+          } catch {
+            addWarning("The previous browser cache was cleared to forget your eBird token and could not be restored. Your current lists and settings remain on this page; save or export them before reloading.");
+          }
         } catch {
           addWarning("Browser storage is blocked; your previously remembered eBird token could not be removed. Clear this site's stored data in your browser settings.");
         }

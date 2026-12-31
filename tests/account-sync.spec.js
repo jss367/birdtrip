@@ -622,7 +622,34 @@ test("forgetting a token clears its old cache if even the smaller replacement is
   await page.uncheck("#rememberToken");
   expect(await page.evaluate(() => localStorage.getItem("routeBirdingPrefs"))).toBeNull();
   await expect.poll(() => page.evaluate(() => window.forgottenTokenWrite)).toMatchObject({ ebird_token: null });
-  await expect(page.locator("#warningMessage")).toContainText("cleared to forget your eBird token");
+  await expect(page.locator("#warningMessage")).toContainText("cleared to forget your eBird token and could not be restored");
+});
+
+
+test("forgetting a token restores the sanitized cache after deleting the larger entry", async ({ page }) => {
+  await accountPage(page);
+  await expect.poll(() => page.evaluate(() => window.profileWrites.length)).toBeGreaterThan(0);
+  const cached = await page.evaluate(async () => {
+    window.birdtripAuth.upsertProfile = async () => ({ ok: true });
+    await window.flushProfileUpsert();
+    const saved = JSON.parse(localStorage.getItem("routeBirdingPrefs"));
+    saved.lifeList = { species: ["Pigeon"] };
+    localStorage.setItem("routeBirdingPrefs", JSON.stringify(saved));
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === "routeBirdingPrefs" && this.getItem(key) !== null) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+    return saved;
+  });
+  await page.click("#settingsButton");
+  await page.uncheck("#rememberToken");
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem("routeBirdingPrefs")));
+  const { apiToken, ...oldPrefs } = cached;
+  expect(apiToken).toBe("PRIVATE_TOKEN");
+  expect(after).toEqual({ ...oldPrefs, rememberToken: false });
 });
 
 
