@@ -564,6 +564,68 @@ for (const scenario of [{ auth: false, configured: true }, { auth: true, configu
 }
 
 
+test("forgetting a token removes the old cached credential even when saving larger edits exceeds quota", async ({ page }) => {
+  await accountPage(page);
+  await expect.poll(() => page.evaluate(() => window.profileWrites.length)).toBeGreaterThan(0);
+  const cached = await page.evaluate(async () => {
+    window.birdtripAuth.upsertProfile = async () => ({ ok: true });
+    await window.flushProfileUpsert();
+    const saved = JSON.parse(localStorage.getItem("routeBirdingPrefs"));
+    saved.lifeList = { species: ["Pigeon"] };
+    saved.maxStops = "12";
+    localStorage.setItem("routeBirdingPrefs", JSON.stringify(saved));
+    const setItem = Storage.prototype.setItem;
+    const limit = JSON.stringify(saved).length;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === "routeBirdingPrefs" && value.length > limit) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+    window.birdtripAuth.upsertProfile = async (patch) => {
+      window.forgottenTokenWrite = patch;
+      return { ok: true };
+    };
+    document.querySelector("#targets").value = "x".repeat(limit + 100);
+    return saved;
+  });
+  expect(cached.rememberToken).toBe(true);
+  expect(cached.apiToken).toBe("PRIVATE_TOKEN");
+  await page.click("#settingsButton");
+  await page.uncheck("#rememberToken");
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem("routeBirdingPrefs")));
+  const { apiToken, ...oldPrefs } = cached;
+  expect(apiToken).toBe("PRIVATE_TOKEN");
+  expect(after).toEqual({ ...oldPrefs, rememberToken: false });
+  expect(after).not.toHaveProperty("apiToken");
+  await expect.poll(() => page.evaluate(() => window.forgottenTokenWrite)).toMatchObject({ ebird_token: null });
+});
+
+
+test("forgetting a token clears its old cache if even the smaller replacement is blocked", async ({ page }) => {
+  await accountPage(page);
+  await expect.poll(() => page.evaluate(() => window.profileWrites.length)).toBeGreaterThan(0);
+  await page.evaluate(async () => {
+    window.birdtripAuth.upsertProfile = async () => ({ ok: true });
+    await window.flushProfileUpsert();
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === "routeBirdingPrefs") throw new Error("storage blocked");
+      return setItem.call(this, key, value);
+    };
+    window.birdtripAuth.upsertProfile = async (patch) => {
+      window.forgottenTokenWrite = patch;
+      return { ok: true };
+    };
+  });
+  await page.click("#settingsButton");
+  await page.uncheck("#rememberToken");
+  expect(await page.evaluate(() => localStorage.getItem("routeBirdingPrefs"))).toBeNull();
+  await expect.poll(() => page.evaluate(() => window.forgottenTokenWrite)).toMatchObject({ ebird_token: null });
+  await expect(page.locator("#warningMessage")).toContainText("cleared to forget your eBird token");
+});
+
+
 for (const blockAllWrites of [false, true]) {
   test(`cloud edits still save when ${blockAllWrites ? "all local storage writes" : "the local preference cache"} fails`, async ({ page }) => {
     await accountPage(page);
