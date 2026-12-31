@@ -653,6 +653,67 @@ test("forgetting a token restores the sanitized cache after deleting the larger 
 });
 
 
+for (const scenario of ["shrink", "restore", "blocked", "blocked deletion"]) {
+  test(`sign-out clears account cache with a session-only token when storage is ${scenario}`, async ({ page }) => {
+    await accountPage(page);
+    await expect.poll(() => page.evaluate(() => window.profileWrites.length)).toBeGreaterThan(0);
+    await page.evaluate(async () => {
+      window.birdtripAuth.upsertProfile = async () => ({ ok: true });
+      await window.flushProfileUpsert();
+    });
+    await page.click("#settingsButton");
+    await page.uncheck("#rememberToken");
+    const cached = await page.evaluate(async (mode) => {
+      await window.flushProfileUpsert();
+      const saved = JSON.parse(localStorage.getItem("routeBirdingPrefs"));
+      saved.lifeList = { species: ["Pigeon"] };
+      saved.targets = "Gilded Flicker";
+      saved.maxStops = "12";
+      localStorage.setItem("routeBirdingPrefs", JSON.stringify(saved));
+      const setItem = Storage.prototype.setItem;
+      const removeItem = Storage.prototype.removeItem;
+      let attempted = false;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage && key === "routeBirdingPrefs") {
+          const fail = !attempted || (mode === "restore" && this.getItem(key) !== null)
+            || mode === "blocked" || mode === "blocked deletion";
+          attempted = true;
+          if (fail) throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        return setItem.call(this, key, value);
+      };
+      Storage.prototype.removeItem = function (key) {
+        if (this === localStorage && key === "routeBirdingPrefs" && mode === "blocked deletion") {
+          throw new DOMException("Storage blocked", "SecurityError");
+        }
+        return removeItem.call(this, key);
+      };
+      return saved;
+    }, scenario);
+    expect(cached.rememberToken).toBe(false);
+    expect(cached).not.toHaveProperty("apiToken");
+    expect(await page.evaluate(() => sessionStorage.getItem("birdtripEbirdApiToken"))).toBe("PRIVATE_TOKEN");
+    await page.evaluate(() => window.birdtripAuth.signOut());
+    await expect(page.locator("#apiToken")).toHaveValue("");
+    await expect(page.locator("#targets")).toHaveValue("");
+    expect(await page.evaluate(() => sessionStorage.getItem("birdtripEbirdApiToken"))).toBeNull();
+    const after = await page.evaluate(() => JSON.parse(localStorage.getItem("routeBirdingPrefs")));
+    if (scenario === "blocked") {
+      expect(after).toBeNull();
+      await expect(page.locator("#warningMessage")).toContainText("non-sensitive settings could not be restored");
+    } else if (scenario === "blocked deletion") {
+      expect(after).toEqual(cached);
+      await expect(page.locator("#warningMessage")).toContainText("cached data could not be removed");
+    } else {
+      const { lifeList, targets, ...nonSensitive } = cached;
+      expect(lifeList).toBeDefined();
+      expect(targets).toBe("Gilded Flicker");
+      expect(after).toEqual(nonSensitive);
+    }
+  });
+}
+
+
 for (const blockAllWrites of [false, true]) {
   test(`cloud edits still save when ${blockAllWrites ? "all local storage writes" : "the local preference cache"} fails`, async ({ page }) => {
     await accountPage(page);
