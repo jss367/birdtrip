@@ -800,10 +800,11 @@ function savePreferences({ clearUserData = false } = {}) {
     latestCacheWriteSucceeded = true;
   } catch {
     latestCacheWriteSucceeded = false;
-    // Forgetting a credential must not depend on saving the entire new cache.
-    // On quota failure, first shrink the previous entry, retaining its saved
-    // lists and preferences rather than attempting to store the oversized edits.
-    if (!remember && previous && (previous.rememberToken === true || "apiToken" in previous)) {
+    // Forgetting credentials or clearing account-owned data must not depend
+    // on saving the entire new cache. On quota failure, first shrink the
+    // previous entry, retaining its non-sensitive preferences (and lists when
+    // the user is only forgetting a token, not signing out).
+    if (clearUserData || (!remember && previous && (previous.rememberToken === true || "apiToken" in previous))) {
       const cleared = { ...previous, rememberToken: false };
       delete cleared.apiToken;
       if (clearUserData) {
@@ -821,10 +822,14 @@ function savePreferences({ clearUserData = false } = {}) {
             // Removing the old entry may free enough space for this write.
             localStorage.setItem("routeBirdingPrefs", JSON.stringify(cleared));
           } catch {
-            addWarning("The previous browser cache was cleared to forget your eBird token and could not be restored. Your current lists and settings remain on this page; save or export them before reloading.");
+            addWarning(clearUserData
+              ? "The previous account's browser cache was cleared, but its non-sensitive settings could not be restored. Your current settings remain on this page; save them before reloading."
+              : "The previous browser cache was cleared to forget your eBird token and could not be restored. Your current lists and settings remain on this page; save or export them before reloading.");
           }
         } catch {
-          addWarning("Browser storage is blocked; your previously remembered eBird token could not be removed. Clear this site's stored data in your browser settings.");
+          addWarning(clearUserData
+            ? "Browser storage is blocked; the previous account's cached data could not be removed. Clear this site's stored data in your browser settings before sharing this browser."
+            : "Browser storage is blocked; your previously remembered eBird token could not be removed. Clear this site's stored data in your browser settings.");
         }
         renderWarnings();
       }
